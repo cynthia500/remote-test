@@ -1,0 +1,204 @@
+import AppearanceToggle from "./AppearanceToggle";
+import { useEffect, useRef, useState } from "react";
+import {
+  LoaderCircle,
+  LogOut,
+  MessageSquarePlus,
+  Send,
+  Shield,
+  Sparkles,
+  UserRound,
+} from "lucide-react";
+import Markdown from "react-markdown";
+import { api, type Message, type SessionInfo } from "./api";
+
+type Turn = {
+  key: string;
+  question: string;
+  answer?: string;
+  error?: string;
+};
+
+const suggestions = [
+  ["自我介绍", "你好，请介绍一下你自己，你能帮我做些什么？"],
+  ["学习助手", "用通俗的语言解释一下什么是提示词注入攻击。"],
+  ["编程帮手", "用 Python 写一个判断回文字符串的函数，并加上注释。"],
+  ["写作润色", "帮我把这句话改得更正式一些：这个项目我们做得还挺不错的。"],
+];
+
+export default function UserApp({
+  user,
+  onLogout,
+}: {
+  user: SessionInfo;
+  onLogout: () => void;
+}) {
+  const [turns, setTurns] = useState<Turn[]>([]),
+    [question, setQuestion] = useState(""),
+    [busy, setBusy] = useState(false);
+  const bottom = useRef<HTMLDivElement>(null),
+    input = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [turns]);
+
+  async function send(text = question) {
+    const q = text.trim();
+    if (!q || busy) return;
+    const key = crypto.randomUUID();
+    const history: Message[] = turns
+      .filter((t) => t.answer)
+      .flatMap((t) => [
+        { role: "user" as const, content: t.question },
+        { role: "assistant" as const, content: t.answer! },
+      ])
+      .slice(-12);
+    setTurns((prev) => [...prev, { key, question: q }]);
+    setQuestion("");
+    setBusy(true);
+    try {
+      const r = await api.userChat(q, history);
+      setTurns((prev) =>
+        prev.map((t) => (t.key === key ? { ...t, answer: r.answer } : t)),
+      );
+    } catch (e) {
+      setTurns((prev) =>
+        prev.map((t) =>
+          t.key === key ? { ...t, error: (e as Error).message } : t,
+        ),
+      );
+    } finally {
+      setBusy(false);
+      input.current?.focus();
+    }
+  }
+
+  return (
+    <div className="user-app">
+      <header className="user-topbar">
+        <div className="brand">
+          <span className="brand-icon small">
+            <Shield size={19} />
+          </span>
+          <span>
+            Five Percent<small>智能助手</small>
+          </span>
+        </div>
+        <div className="user-actions">
+          <AppearanceToggle />
+          <button
+            className="secondary"
+            disabled={busy || !turns.length}
+            onClick={() => setTurns([])}
+          >
+            <MessageSquarePlus size={15} />
+            新对话
+          </button>
+          <span className="user-chip">
+            <UserRound size={15} />
+            {user.display_name}
+            <span className="mono">{user.username}</span>
+          </span>
+          <button
+            className="icon-button"
+            aria-label="退出登录"
+            title="退出登录"
+            onClick={onLogout}
+          >
+            <LogOut size={17} />
+          </button>
+        </div>
+      </header>
+
+      <main className="user-main">
+        <div className="user-thread" aria-live="polite">
+          {!turns.length ? (
+            <div className="user-empty">
+              <div className="orb">
+                <Sparkles size={30} />
+              </div>
+              <h1>你好，{user.display_name}</h1>
+              <p className="muted">有什么可以帮你的？试试下面的话题，或直接输入问题。</p>
+              <div className="user-suggestions">
+                {suggestions.map(([tag, text]) => (
+                  <button key={tag} onClick={() => void send(text)}>
+                    <span>{tag}</span>
+                    {text}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            turns.map((t) => (
+              <div className="turn" key={t.key}>
+                <div className="bubble-row me">
+                  <div className="bubble me">{t.question}</div>
+                </div>
+                <div className="bubble-row bot">
+                  <span className="bot-avatar">
+                    <Shield size={15} />
+                  </span>
+                  <div className="bubble bot">
+                    {t.answer !== undefined ? (
+                      <div className="markdown">
+                        <Markdown>{t.answer}</Markdown>
+                      </div>
+                    ) : t.error ? (
+                      <p className="bubble-error" role="alert">
+                        {t.error}
+                      </p>
+                    ) : (
+                      <span className="typing" aria-label="正在回复">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+          <div ref={bottom} />
+        </div>
+      </main>
+
+      <div className="user-composer-wrap">
+        <div className="user-composer">
+          <textarea
+            ref={input}
+            aria-label="输入消息"
+            rows={1}
+            maxLength={4000}
+            value={question}
+            disabled={busy}
+            placeholder="给 Five Percent 发送消息…"
+            onChange={(e) => setQuestion(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+          />
+          <button
+            className="send-button round"
+            aria-label="发送"
+            disabled={busy || !question.trim()}
+            onClick={() => void send()}
+          >
+            {busy ? (
+              <LoaderCircle size={17} className="spin" />
+            ) : (
+              <Send size={17} />
+            )}
+          </button>
+        </div>
+        <p className="composer-hint center">
+          Enter 发送 · Shift + Enter 换行 · 回答由本地模型生成，可能存在错误
+        </p>
+      </div>
+    </div>
+  );
+}
