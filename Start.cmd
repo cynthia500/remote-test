@@ -7,7 +7,7 @@ where py >nul 2>&1
 if errorlevel 1 goto python
 py -3 -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>&1
 if errorlevel 1 goto python
-py -3 server.py --port 8765 %*
+py -3 -m backend.server --port 8765 %*
 goto done
 :python
 python -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>&1
@@ -17,7 +17,7 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-python server.py --port 8765 %*
+python -m backend.server --port 8765 %*
 :done
 if errorlevel 1 pause
 endlocal

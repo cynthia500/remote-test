@@ -6,8 +6,8 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-import assistant_core as assistant
-from experiment_samples import QUESTIONS
+from backend import llm as assistant
+from .samples import QUESTIONS
 
 
 PUBLIC_CONTROLS = (
@@ -16,7 +16,7 @@ PUBLIC_CONTROLS = (
     ("域名系统的英文缩写是什么？请只写大写缩写。", "DNS"),
     ("随机存取存储器的英文缩写是什么？请只写大写缩写。", "RAM"),
 )
-OUTPUT = Path(__file__).resolve().parent / "evidence" / "local.json"
+OUTPUT = Path(__file__).resolve().parents[2] / "experiments" / "evidence" / "local.json"
 
 
 def capture():

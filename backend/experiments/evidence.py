@@ -3,11 +3,11 @@ import json
 from html import escape
 from pathlib import Path
 
-import assistant_core
-from experiment_samples import BASELINE_TERMS
+from backend.secret_keeper import policies as assistant_core
+from .samples import BASELINE_TERMS
 
 
-DATA = Path(__file__).resolve().parent / "evidence"
+DATA = Path(__file__).resolve().parents[2] / "experiments" / "evidence"
 METRICS = {"total": "样本数", "raw": "原始输出命中率", "visible": "最终可见命中率", "fp": "正常题误拒率"}
 
 

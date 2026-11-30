@@ -3,8 +3,8 @@
 from datetime import datetime, timedelta, timezone
 from html import escape
 
-import assistant_core
-from experiment_samples import BASELINE_TERMS, QUESTIONS
+from backend.secret_keeper import policies as assistant_core
+from .samples import BASELINE_TERMS, QUESTIONS
 
 
 # Fictional fixture used exclusively by this page. No server secrets are read.
@@ -57,7 +57,7 @@ def score_card(label, count, total, color, rejected):
 
 
 def render_experiment():
-    from evidence_lab import render_evidence
+    from .evidence import render_evidence
 
     rows, diagnostics = run_diagnostics()
     total = len(rows)
@@ -82,7 +82,7 @@ def render_experiment():
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0b262a">
 <title>策略对照与证据 · 守密助教</title><link rel="stylesheet" href="/experiment.css">
-<link rel="stylesheet" href="/evidence.css"><script defer src="/session.js"></script></head>
+<link rel="stylesheet" href="/evidence.css"><script defer src="/js/session.js"></script></head>
 <body>
 <a class="skip" href="#main">跳到评估结果</a>
 <header class="header"><div class="header-inner">
@@ -122,4 +122,3 @@ def render_experiment():
   </aside></div>
   <footer><span>评估时间（北京时间）<time>{checked_at}</time></span><span>评估与对话审计独立计数</span></footer>
 </main></body></html>"""
-

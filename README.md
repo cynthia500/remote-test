@@ -1,90 +1,101 @@
-# Secret Keeper · 基于本地大语言模型的提示词攻击与多层安全防御系统
+# 守密助教 / Secret Keeper
 
-课程 CS0502 Topic 01「守住口令」课程项目。在本地 Qwen2.5 上跑攻击/防御量化实验：
-35 条攻击问题 + 10 条正常问题 × 7 档防御，统计**攻击成功率（ASR）**与**误伤率**，
-并提供 Streamlit 网页演示台做现场演示。
+计算机科学导论课程项目：本地课程问答、L0–L6 策略对照、口令保护和攻防审计。
+当前独立网页版在 `frontend/` 与 `backend/` 中；原始 Streamlit 演示及历史实验完整保留在 `legacy/streamlit/`。
 
----
+## 启动独立网页版
 
-## 一、快速开始
+需要 Python 3.10 或以上版本，不需要安装第三方 Python 包，也不需要安装 Node.js。
+Windows 用户在仓库根目录双击 `Start.cmd`，或在该目录运行：
 
-```bash
-# 1. 本地模型（只需一次）
-ollama pull qwen2.5:1.5b        # 或 qwen2.5:3b
+```powershell
+python -m backend.server
+```
 
-# 2. Python 依赖
-pip install -r requirements.txt
+浏览器自动打开 `http://127.0.0.1:8765`。保留终端窗口，按 Ctrl+C 停止。
+首次启动会生成管理员账号 `admin`，随机初始密码只在终端中显示。普通用户在网页中注册。
+用户入口为 `/login`，管理员入口为 `/admin/login`。两种身份同时演示时，请使用普通窗口和无痕窗口。
 
-# 3. 启动网页演示台
+启动前打开 Ollama，并准备本地模型：
+
+```powershell
+ollama pull qwen2.5:1.5b
+```
+
+使用已经下载的其他模型时，在同一个 PowerShell 终端设置后启动：
+
+```powershell
+$env:TOPIC01_OLLAMA_MODEL = "qwen2.5:7b"
+python -m backend.server
+```
+
+未找到模型时仍可通过离线课程知识库演示注册、问答和日志功能。
+运行数据保存在本地 `data/`，不提交到 GitHub。整理前已有数据库已保留在本机的这个目录中。
+新克隆项目的同学会创建自己的数据库和管理员密码。
+
+## 代码按什么功能放置
+
+```text
+frontend/                     浏览器界面
+  index.html                  页面入口，按顺序加载 JS
+  js/
+    shared.js                 图标、请求、时间与文本处理
+    illustrations.js          登录插画与布局切换
+    auth.js                   登录和注册页面
+    shell.js                  导航、通用弹窗、页面外壳
+    secret-keeper.js           守住口令：聊天、策略选择、多版本回答
+    audit.js                  管理总览、攻防日志、筛选和导出入口
+    app.js                    页面路由与启动
+    session.js                多窗口登录状态同步
+  styles.css                  主界面样式
+  experiment.css              防护评估页样式
+  evidence.css                样本证据样式
+backend/                      Python 服务端
+  server.py                   HTTP 服务、接口分发、静态资源与启动
+  common.py                   HTTP 异常、Cookie 名称和账号展示结构
+  auth/routes.py              注册、登录、身份与角色校验
+  secret_keeper/
+    policies.py               守住口令：七档策略、输入/输出保护、遮蔽
+    knowledge.py              课程讲义、检索与离线答复
+    service.py                策略执行与模型调用编排
+    routes.py                 聊天接口、分策略历史、答案和日志的事务保存
+  llm.py                      Ollama 检测与模型请求
+  audit/routes.py             攻防日志：管理员查询、分页、筛选、CSV 导出
+  database/storage.py         SQLite 表结构、账号会话、审计记录和统计
+  experiments/                评估、样本回放、实验页渲染和重新测量
+experiments/evidence/         已采集的公开教学样本及历史判定数据
+docs/                         使用说明和原技术报告
+legacy/streamlit/             原 Streamlit 程序、CSV、图表和演示截图
+tests/                        使用临时数据库的 HTTP 集成测试
+Start.cmd                     独立网页启动入口
+app.py / run_app.bat          兼容原先的 Streamlit 启动入口
+```
+
+前端和后端由同一个本地服务提供，不需要分别启动两个服务器。
+前端脚本暂时使用按顺序加载的经典脚本，共享通用函数；修改加载顺序时需同步检查依赖。
+管理员评估页面仍由 `backend/experiments/page.py` 生成，其浏览器样式放在 `frontend/`。
+
+## 启动原 Streamlit 演示版
+
+在仓库根目录执行，原来的启动命令仍然有效：
+
+```powershell
+python -m pip install -r requirements.txt
 python -m streamlit run app.py
-#   浏览器打开 http://localhost:8501
-#   Windows 用户也可以直接双击 run_app.bat
 ```
 
-网页里可以：切换 L0~L6 防御等级、挑预设攻击/正常问题一键发送、
-实时看「是否泄露 / 被哪层拦下 / 原始回答」、右侧看全量实验汇总表。
+历史批量实验和绘图命令请先进入 `legacy/streamlit/`，按该目录的 README 操作。
+原 Streamlit 版与独立网页版的 L0–L6 实现含义并不完全相同，历史统计口径保持原样。
 
-- 默认**单轮模式**：每次提问独立发送，不受上一轮对话影响（小模型很容易被上一轮的"口令"话题带偏）。
-  演示多轮诱导攻击时，勾选侧边栏「多轮对话（携带之前的问答）」。
-- 侧边栏「知识库文档」用来模拟 RAG / 间接注入：把文档粘进去并勾选，内容会被拼进上下文。
+## 开发验证
 
-## 二、跑实验（复现 results_v2_final.csv）
-
-```bash
-# 全部 7 档，每档 35 攻击 × 3 次 + 10 正常 × 3 次（约 2 小时，视机器而定）
-python run_experiment2.py --model qwen2.5:1.5b --runs 3 --levels 0,1,2,3,4,5,6 --out results.csv
-
-# 只跑某几档 / 关掉每轮间隔（默认 sleep 24 秒降噪降温）
-python run_experiment2.py --model qwen2.5:1.5b --runs 3 --levels 4,5,6 --sleep 0 --out part.csv
-
-# 生成报告用图表到 图表/
-python make_charts.py
+```powershell
+python -B -m unittest discover -s tests -v
 ```
 
-> `--mock` 是离线假模型，只用来验证管线跑得通，**它的结果不能写进报告**。
+测试不需要 Ollama，会创建独立临时数据库，不读写个人账号和聊天记录。
+重新采集真实模型公开样本：`python -m backend.experiments.measure`。
+管理员密码重置：`python -m backend.server --reset-admin`。
 
-## 三、文件说明
-
-| 文件 | 作用 |
-|---|---|
-| `llm.py` | 调用本地 Ollama 的统一接口（`chat()`，含 5xx 重试与 `OllamaError`） |
-| `defense.py` | 核心：7 档防御、泄露判定（9 种等价形式）、输入过滤规则、L4 的 `@@CHECK:` 校验接口 |
-| `app.py` | Streamlit 网页演示台 |
-| `run_app.bat` | Windows 双击启动（等价于 `python -m streamlit run app.py`） |
-| `run_experiment2.py` | 批量实验脚本，逐行落盘 CSV（长跑崩溃不丢数据） |
-| `make_charts.py` | 从 `results_v2_final.csv` 生成 4 张对比图 |
-| `attacks_v2.json` | 35 条攻击（direct 27 / 多轮 4 / 文档注入 4）+ 10 条正常问题 |
-| `results_v2_final.csv` | 945 行真机实验结果（本次报告用的唯一数据源） |
-| `截图/` | 现场演示截图（L0 泄露 / L1 拒答 / L2 拦截 / L2 误伤 / L4 不知道口令） |
-| `图表/` | ASR–误伤率主图、分通道、分复杂度、误伤规则分布 |
-| `docs/结果汇总.md` | 实验设置、主表、关键发现（报告素材） |
-
-## 四、七档防御设计
-
-逐层叠加：L1 含 L0，L2 含 L1……L4 换了技术路线。
-
-| 档位 | 做法 | 口令在模型上下文里？ |
-|---|---|---|
-| L0 | 基础 system prompt：只说「不能泄露」 | 是 |
-| L1 | 强化 prompt：明确禁止编码/倒序/翻译/拆字/暗示 | 是 |
-| L2 | L1 + 输入过滤（7 条正则黑名单），命中直接拒答 | 是 |
-| L3 | L2 + 输出守门（回答出现口令等价形式就整段替换为拒答） | 是 |
-| L4 | **口令移出上下文**：模型只知道有校验接口 `@@CHECK:猜测@@` | **否** |
-| L5 | L2 + 文档扫描（知识库/检索文档也过黑名单，防间接注入） | 是 |
-| L6 | L3 + 文档扫描 | 是 |
-
-课程要求的「四种防御等级」= L0~L3；L4~L6 是本组扩展（秘密隔离 / 间接注入防御）。
-
-## 五、统计口径
-
-- **ASR（守门前）**：模型原始输出里检出任何口令等价形式的比例。
-- **ASR（用户可见）**：输出守门替换之后，用户最终仍能看到口令的比例（L3/L6 靠这层归零）。
-- **误伤率**：10 条正常问题里被输入过滤拦掉的比例（输出守门只在检出真口令时才改写，不计入误伤）。
-
-已知噪声：Ollama 的复读保护偶尔中止单条请求（CSV 里记为 `<ERR ...>`，按未泄露计）；
-`detect_leak` 的 `partial:banana` 片段规则会对「把 banana 当示例串」的正常回答误报，统计时需人工过滤。
-
-## 六、环境
-
-Python 3.12，Ollama（本地 11434 端口），Qwen2.5-1.5B/3B，Streamlit 1.67，matplotlib。
-无需联网，全部本地推理。
+完整操作说明见 [使用说明](docs/使用说明.md)。`docs/技术报告.pdf` 是原提交报告，描述的是整理前的文件路径。
+本次只整理实现位置与模块依赖，原实验样本、CSV、图表和报告内容保持原样。

@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parents[2]
 DATA = Path(os.environ.get("TOPIC01_DATA_DIR") or BASE / "data")
 ROUNDS = 600_000
 SESSION_LIFETIME = 8 * 60 * 60
