@@ -1,0 +1,51 @@
+.ev-section {
+  color: #17393a;
+  background: #fff;
+  border: 1px solid #d7e4df;
+  border-radius: 16px;
+  margin-bottom: 22px;
+  padding: clamp(16px, 2.5vw, 32px);
+  scroll-margin: 20px;
+}
+.ev-section h2 { font-size: 1.34rem; margin: 0; }
+.ev-lead, .ev-panel > p { color: #4c686a; line-height: 1.7; margin: 8px 0 16px; }
+.ev-scroll { overflow-x: auto; }
+.ev-table { width: 100%; min-width: 610px; border-collapse: collapse; }
+.ev-table th { text-align: left; background: #f1f7f4; font-size: .88rem; }
+.ev-table thead th:not(:first-child), .ev-table td { text-align: center; }
+.ev-table th, .ev-table td { border-bottom: 1px solid #deebe5; padding: 10px 14px; }
+.ev-table tbody th { background: #fff; font-size: .95rem; }
+.ev-num { display: inline-flex; flex-direction: column; gap: 2px; color: #095e50; }
+.ev-num b { font: 650 1.14rem/1.2 Consolas, monospace; text-decoration: underline; text-decoration-color: #92c2b7; text-underline-offset: 3px; }
+.ev-num span { color: #526c69; font-size: .78rem; }
+.ev-num:hover b, .ev-num:focus b { text-decoration-color: currentColor; }
+.ev-panel {
+  display: none;
+  padding: 20px;
+  margin-top: 18px;
+  background: #f2f8f5;
+  border: 1px solid #bad9cc;
+  border-radius: 12px;
+  scroll-margin: 12px;
+}
+.ev-panel:target { display: block; }
+.ev-panel-head { display: flex; gap: 15px; justify-content: space-between; align-items: baseline; }
+.ev-panel-head h3 { margin: 0; font-size: 1.05rem; }
+.ev-panel-head a { color: #096452; text-decoration: underline; white-space: nowrap; font-size: .88rem; }
+.ev-records { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
+.ev-record { border-radius: 10px; background: #fff; border: 1px solid #d7e5df; padding: 14px; }
+.ev-record h4, .ev-question { margin: 0 0 8px; }
+.ev-question { font-size: 1rem; color: #274d4a; }
+.ev-source { color: #52676b; font-size: .82rem; line-height: 1.6; margin: 0; }
+.ev-record dl { display: flex; flex-wrap: wrap; gap: 16px; margin: 13px 0 0; }
+.ev-record dt { color: #55716e; font-size: .8rem; }
+.ev-record dd { font-weight: 650; margin: 3px 0 0; }
+.ev-answer { color: #195d50; margin-top: 9px; font-size: .9rem; }
+.ev-answer summary { cursor: pointer; }
+.ev-answer p { color: #254b46; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+@media (max-width: 670px) {
+  .ev-table { min-width: 540px; }
+  .ev-table td, .ev-table th { padding: 9px; }
+  .ev-records { grid-template-columns: 1fr; }
+  .ev-panel { padding: 12px; }
+}
