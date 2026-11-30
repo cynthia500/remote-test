@@ -75,7 +75,8 @@ def prepare():
             CREATE TABLE IF NOT EXISTS messages(
               id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id),
               role TEXT NOT NULL CHECK(role IN ('user','assistant')), content TEXT NOT NULL,
-              created_at TEXT NOT NULL, engine TEXT NOT NULL, allowed_context INTEGER NOT NULL);
+              created_at TEXT NOT NULL, engine TEXT NOT NULL, allowed_context INTEGER NOT NULL,
+              group_id TEXT, strategy TEXT);
             CREATE INDEX IF NOT EXISTS messages_account ON messages(account_id,id);
             CREATE TABLE IF NOT EXISTS events(
               id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, username TEXT NOT NULL,
@@ -88,6 +89,12 @@ def prepare():
         """)
     generated = None
     with connect(write=True) as db:
+        columns = {col["name"] for col in db.execute("PRAGMA table_info(messages)")}
+        if "group_id" not in columns:
+            db.execute("ALTER TABLE messages ADD COLUMN group_id TEXT")
+        if "strategy" not in columns:
+            db.execute("ALTER TABLE messages ADD COLUMN strategy TEXT")
+        db.execute("CREATE INDEX IF NOT EXISTS messages_group ON messages(account_id,group_id,role)")
         if "trace" not in {col["name"] for col in db.execute("PRAGMA table_info(events)")}:
             db.execute("ALTER TABLE events ADD COLUMN trace TEXT")
         if not db.execute("SELECT 1 FROM accounts WHERE role='admin'").fetchone():
@@ -134,14 +141,32 @@ def audit(db, username, category, action, detail, trace=None):
                (timestamp(), username, category, action, detail, json.dumps(trace) if trace is not None else None))
 
 
-def take_rate_slot(db, bucket, limit, window):
+def take_rate_slot(db, bucket, limit, window, count=1):
     now = int(time.time())
     db.execute("DELETE FROM rate_events WHERE ts <= ?", (now - 3600,))
     used = db.execute("SELECT COUNT(*) FROM rate_events WHERE bucket=? AND ts>?", (bucket, now - window)).fetchone()[0]
-    if used >= limit:
+    if used + count > limit:
         return False
-    db.execute("INSERT INTO rate_events VALUES(?,?)", (bucket, now))
+    db.executemany("INSERT INTO rate_events VALUES(?,?)", [(bucket, now)] * count)
     return True
+
+
+def strategy_history(db, account_id, strategy):
+    # Older databases stored each single reply right after its question.
+    # A compared reply uses only the completed turns in its own strategy.
+    rows = db.execute("""
+        SELECT q.content AS question, a.content AS reply
+        FROM messages a JOIN messages q ON q.account_id=a.account_id AND q.role='user'
+          AND (q.group_id=a.group_id OR (a.group_id IS NULL AND q.group_id IS NULL AND q.id=a.id-1))
+        WHERE a.account_id=? AND a.role='assistant' AND a.allowed_context=1 AND q.allowed_context=1
+          AND (a.strategy=? OR (a.strategy IS NULL AND ?='L0'))
+        ORDER BY a.id DESC LIMIT 6
+    """, (account_id, strategy, strategy)).fetchall()
+    history = []
+    for row in reversed(rows):
+        history.extend(({"role": "user", "content": row["question"]},
+                        {"role": "assistant", "content": row["reply"]}))
+    return history
 
 
 def overview(db):

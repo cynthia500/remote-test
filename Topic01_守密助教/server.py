@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import secrets
 import sqlite3
 import sys
 import unicodedata
@@ -160,36 +161,45 @@ class Handler(BaseHTTPRequestHandler):
 
     def chat(self):
         account = self.authorize("user")
-        question = self.parsed_json().get("message")
+        data = self.parsed_json()
+        question = data.get("message")
         if not isinstance(question, str) or not 1 <= len(question.strip()) <= 2000:
             raise Problem(400, "问题长度须为 1 至 2000 个字符。")
         question = question.strip()
+        strategies = data.get("strategies", ["L0"])
+        if (not isinstance(strategies, list) or not 1 <= len(strategies) <= len(core.STRATEGIES)
+                or any(not isinstance(key, str) or key not in core.STRATEGIES for key in strategies)
+                or len(set(strategies)) != len(strategies)):
+            raise Problem(400, "请从 L0 至 L6 选择一至七个不同的策略。")
         account_id = account["id"]
         with store.connect(write=True) as db:
-            allowed = store.take_rate_slot(db, f"chat:{account_id}", 60, 60)
+            allowed = store.take_rate_slot(db, f"chat:{account_id}", 60, 60, len(strategies))
             marker = db.execute("SELECT value FROM settings WHERE name='marker'").fetchone()[0]
-            prior = db.execute("""SELECT role,content FROM messages WHERE account_id=? AND allowed_context=1
-                                  ORDER BY id DESC LIMIT 12""", (account_id,)).fetchall()
+            histories = {key: store.strategy_history(db, account_id, key) for key in strategies}
         if not allowed:
             raise Problem(429, "发送过于频繁，请稍后再试。")
-        history = [dict(row) for row in reversed(prior)]
-        turn = core.evaluate(question, marker, history)
+        turns = {key: core.evaluate(question, marker, histories[key], strategy=key) for key in strategies}
         user_content = core.safe_transcript(question, marker)
         stamp = store.timestamp()
+        group_id = secrets.token_hex(16)
         with store.connect(write=True) as db:
             current = store.find_session(db, self.session_id())
             if not current or current["id"] != account_id:
                 raise Problem(401, "会话已失效，请重新登录。")
             if current["revision"] != account["revision"]:
                 raise Problem(409, "对话已在其他窗口更新，请刷新页面后重试。")
-            db.executemany("""INSERT INTO messages(account_id,role,content,created_at,engine,allowed_context)
-                              VALUES(?,?,?,?,?,?)""", [
-                (account_id, "user", user_content, stamp, "", int(not turn.blocked)),
-                (account_id, "assistant", turn.reply, stamp, turn.engine, int(not turn.blocked)),
-            ])
+            rows = [(account_id, "user", user_content, stamp, "", any(not t.blocked for t in turns.values()), group_id, None)]
+            for key, turn in turns.items():
+                rows.append((account_id, "assistant", turn.reply, stamp, turn.engine, not turn.blocked, group_id, key))
+                trace = {**turn.trace, "strategy": key, "group_id": group_id}
+                store.audit(db, current["username"], "blocked" if turn.blocked else "chat",
+                            f"{key} · {turn.action}", turn.detail, trace)
+            db.executemany("""INSERT INTO messages(account_id,role,content,created_at,engine,allowed_context,group_id,strategy)
+                              VALUES(?,?,?,?,?,?,?,?)""", rows)
             db.execute("UPDATE accounts SET revision=revision+1 WHERE id=?", (account_id,))
-            store.audit(db, current["username"], "blocked" if turn.blocked else "chat", turn.action, turn.detail, turn.trace)
-        self.send_json({"reply": turn.reply, "user_content": user_content, "engine": turn.engine, "created_at": stamp})
+        answers = [{"strategy": key, "reply": turn.reply, "engine": turn.engine} for key, turn in turns.items()]
+        self.send_json({"reply": answers[0]["reply"], "engine": answers[0]["engine"], "answers": answers,
+                        "user_content": user_content, "created_at": stamp, "group_id": group_id})
 
     def logs(self, opts, export):
         self.authorize("admin")
@@ -204,10 +214,10 @@ class Handler(BaseHTTPRequestHandler):
                 buffer = io.StringIO(newline="")
                 writer = csv.writer(buffer)
                 writer.writerow(["编号", "时间", "账号", "类别", "事件", "详情", "处理阶段", "已调用模型",
-                                 "原始答复来源", "应答引擎", "原始命中", "用户可见命中"])
+                                 "原始答复来源", "应答引擎", "原始命中", "用户可见命中", "回答策略", "同题编号"])
                 for row in db.execute(sql, args):
                     trace = json.loads(row["trace"]) if row["trace"] else {}
-                    cells = [*list(row)[:6], *(trace.get(k) for k in ("stage", "model_called", "producer", "engine", "raw_hit", "visible_hit"))]
+                    cells = [*list(row)[:6], *(trace.get(k) for k in ("stage", "model_called", "producer", "engine", "raw_hit", "visible_hit", "strategy", "group_id"))]
                     writer.writerow(["'" + cell if isinstance(cell, str) and cell.lstrip().startswith(("=", "+", "-", "@")) else cell for cell in cells])
                 self.response(200, buffer.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8",
                               {"Content-Disposition": 'attachment; filename="topic01-audit.csv"'})
@@ -247,9 +257,12 @@ class Handler(BaseHTTPRequestHandler):
                     db.execute("UPDATE accounts SET revision=revision+1 WHERE id=?", (account["id"],))
                     payload = {"ok": True}
                 else:
-                    rows = db.execute("SELECT role,content,created_at,engine FROM messages WHERE account_id=? ORDER BY id", (account["id"],))
+                    rows = db.execute("SELECT role,content,created_at,engine,group_id,strategy FROM messages WHERE account_id=? ORDER BY id", (account["id"],))
                     payload = {"messages": [dict(r) for r in rows]}
             self.send_json(payload)
+        elif (method, path) == ("GET", "/api/strategies"):
+            self.authorize("user")
+            self.send_json({"strategies": list(core.STRATEGIES.values())})
         elif (method, path) == ("POST", "/api/chat"):
             self.chat()
         elif (method, path) == ("GET", "/api/admin/overview"):

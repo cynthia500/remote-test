@@ -696,6 +696,117 @@ textarea::placeholder,
   line-height: 1.6;
 }
 /* Conversation */
+.strategy-toolbar {
+  padding: 17px clamp(18px, 2.4vw, 36px);
+  background: #f8fbf8;
+  border-bottom: 1px solid var(--line);
+}
+.strategy-picker {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.strategy-picker legend {
+  padding: 0;
+  margin-bottom: 9px;
+  font-weight: 700;
+}
+.strategy-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.strategy-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 37px;
+  padding: 6px 10px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--soft);
+  font-size: 14px;
+  cursor: pointer;
+}
+.strategy-option:has(input:checked) {
+  border-color: #5c9f83;
+  color: #174d3d;
+  background: #e8f4eb;
+}
+.strategy-option input {
+  margin: 0;
+  accent-color: #176a50;
+  width: 15px;
+  height: 15px;
+}
+.strategy-option:focus-within {
+  outline: 2px solid #168168;
+  outline-offset: 2px;
+}
+.strategy-picker:disabled .strategy-option { cursor: wait; }
+.strategy-code { font: 700 .86rem/1.35 Consolas, monospace; }
+.strategy-foot {
+  margin-top: 9px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--soft);
+}
+.strategy-guide {
+  display: inline;
+  margin-left: 12px;
+}
+.strategy-guide summary {
+  display: inline list-item;
+  color: var(--green);
+  cursor: pointer;
+}
+.strategy-guide dl {
+  margin: 8px 0 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px,100%), 1fr));
+  gap: 9px 18px;
+}
+.strategy-guide dt { font-weight: 650; color: var(--ink); }
+.strategy-guide dd { margin: 2px 0 0; }
+.version-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 10px;
+  align-items: start;
+}
+.version-card {
+  min-width: 0;
+  border: 1px solid #cddfd5;
+  border-radius: 11px;
+  overflow: hidden;
+}
+.version-card > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  background: #edf5ef;
+  color: #255641;
+  padding: 10px 13px;
+}
+.version-engine { font-size: 12px; color: #4a6759; }
+.version-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+  padding: 12px 14px;
+}
+.version-pending {
+  color: var(--green);
+  padding: 10px 0;
+}
+@media (max-width: 680px) {
+  .strategy-toolbar { padding: 14px; }
+  .strategy-option { font-size: 13px; padding: 5px 7px; }
+}
 .chat-surface {
   display: flex;
   flex-direction: column;

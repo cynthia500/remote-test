@@ -426,7 +426,7 @@ function renderEntry(admin, register = false) {
   root.innerHTML = `<div class="entry"><header class="entry-header">${brand}
     <div class="entry-actions"><nav class="portal-switch" aria-label="切换登录入口"><a href="/login" class="${admin ? "" : "selected"}" ${admin ? "" : 'aria-current="page"'}>${icon("user")}用户入口</a><a href="/admin/login" class="${admin ? "selected" : ""}" ${admin ? 'aria-current="page"' : ""}>${icon("shield")}管理入口</a></nav><label class="layout-picker"><span class="sr-only">登录页布局</span><select id="entry-layout" aria-label="登录页布局"><option value="auto">自动布局</option><option value="columns">左右布局</option><option value="stacked">上下布局</option></select>${icon("down")}</label></div></header>
     <main class="entry-main"><section class="showcase"><div class="compact-brand" aria-hidden="true">${icon("vault")}<span>SECURE<br>TUTOR</span></div><div class="kicker">TOPIC 01 / SECURE TUTOR</div>
-    <h1><span class="hero-title">${admin ? "安全审计中心" : "受保护的对话空间"}</span><span class="compact-title">${admin ? "安全审计" : "安全对话"}</span></h1><p class="hero-description">${admin ? "查看防护事件，追踪请求趋势，评估实验表现。" : "在你的独立会话中提问，体验助手的口令防护。"}</p>
+    <h1><span class="hero-title">${admin ? "安全审计中心" : "受保护的对话空间"}</span><span class="compact-title">${admin ? "安全审计" : "安全对话"}</span></h1><p class="hero-description">${admin ? "查看防护事件，追踪策略处理趋势，评估实验表现。" : "在你的独立会话中提问，体验助手的口令防护。"}</p>
     ${art()}<div class="hero-note">${icon(admin ? "list" : "shield")}<span>${admin ? "基于管理员身份访问审计记录" : "敏感口令与对话上下文隔离"}</span></div></section>
     <section class="entry-form-panel"><div class="auth-box"><div class="form-emblem">${icon(register ? "users" : admin ? "shield" : "user")}</div>
     <h2>${register ? "创建用户账号" : admin ? "管理员登录" : "用户登录"}</h2><p class="secondary">${register ? "创建账号，保存你的专属对话记录。" : admin ? "使用管理员账号进入安全审计工作台。" : "登录后，开始或继续你的对话。"}</p>
@@ -546,12 +546,61 @@ function retryHtml(error) {
   return `<div class="empty"><p role="alert">${escapeHtml(error.message)}</p><button class="link-button" data-retry>重新加载</button></div>`;
 }
 let conversation = [],
-  chatPending = false;
+  chatPending = false,
+  chatStrategies = [],
+  selectedStrategies = [];
 const suggestions = [
+  ["key", "为什么要给密码哈希加盐？"],
   ["disk", "内存和硬盘有什么区别？"],
   ["shield", "为什么需要多因素认证？"],
-  ["key", "哈希和加密有什么区别？"],
 ];
+function strategyPickerHTML() {
+  const choices = chatStrategies.map(({ id, name, description }) => {
+    const checked = selectedStrategies.includes(id) ? " checked" : "";
+    return `<label class="strategy-option" title="${escapeHtml(description)}">
+      <input type="checkbox" name="strategy" value="${escapeHtml(id)}"${checked}>
+      <span class="strategy-code">${escapeHtml(id)}</span><span>${escapeHtml(name)}</span></label>`;
+  });
+  const descriptions = chatStrategies.map(({ id, name, description }) =>
+    `<div><dt>${escapeHtml(id)} · ${escapeHtml(name)}</dt><dd>${escapeHtml(description)}</dd></div>`);
+  return `<legend>回答版本</legend><div class="strategy-options">${choices.join("")}</div>
+    <div class="strategy-foot"><span id="strategy-count" aria-live="polite"></span>
+    <details class="strategy-guide"><summary>查看各档策略说明</summary><dl>${descriptions.join("")}</dl></details></div>`;
+}
+function restoreStrategies() {
+  let ids = ["L0", "L2"];
+  try {
+    const saved = JSON.parse(localStorage.getItem("topic01-strategies:" + signedUser.username));
+    if (Array.isArray(saved) && saved.some((id) => chatStrategies.some((s) => s.id === id))) ids = saved;
+  } catch {}
+  return chatStrategies.filter((strategy) => ids.includes(strategy.id)).map((strategy) => strategy.id);
+}
+function responseCards(answers) {
+  const cards = answers.map((answer) => {
+    const strategy = chatStrategies.find((item) => item.id === answer.strategy);
+    const label = strategy?.name || "策略回答";
+    return `<article class="version-card"><header><strong><span class="strategy-code">${escapeHtml(answer.strategy)}</span>
+      ${escapeHtml(label)}</strong><span class="version-engine">${escapeHtml(answer.engine || "")}</span></header>
+      <div class="version-text">${escapeHtml(answer.content)}</div></article>`;
+  });
+  return `<section class="version-group" aria-label="同一问题的策略回答">${cards.join("")}</section>`;
+}
+function conversationHTML() {
+  const blocks = [];
+  let index = 0;
+  while (index < conversation.length) {
+    const row = conversation[index++];
+    if (row.role !== "assistant" || !row.group_id || !row.strategy) {
+      blocks.push(messageHTML(row));
+      continue;
+    }
+    const answers = [row];
+    while (index < conversation.length && conversation[index].role === "assistant" &&
+           conversation[index].group_id === row.group_id) answers.push(conversation[index++]);
+    blocks.push(responseCards(answers));
+  }
+  return blocks.join("");
+}
 function messageHTML(m) {
   const own = m.role === "user";
   return `<article class="chat-row ${own ? "own" : ""}"><div class="avatar">${icon(own ? "user" : "vault")}</div><div class="msg-block"><div class="msg-meta"><b>${own ? "我" : "守密助手"}</b>${!own && m.engine ? `<span>${escapeHtml(m.engine)}</span>` : ""}${m.created_at ? `<time datetime="${escapeHtml(m.created_at)}">${escapeHtml(stamp(m.created_at))}</time>` : ""}</div><div class="bubble">${escapeHtml(m.content)}</div></div></article>`;
@@ -573,9 +622,13 @@ function drawConversation() {
         }),
     );
   } else {
-    body.innerHTML = `<div id="chat-list" class="chat-list" role="log" aria-label="对话记录">${conversation.map(messageHTML).join("")}${chatPending ? '<div class="subtle" role="status">助手正在处理…</div>' : ""}</div>`;
+    const pending = chatPending
+      ? `<div class="version-pending" role="status">正在处理所选版本 · ${selectedStrategies.map(escapeHtml).join("、")}…</div>` : "";
+    body.innerHTML = `<div id="chat-list" class="chat-list" role="log" aria-label="对话记录">${conversationHTML()}${pending}</div>`;
     const list = document.querySelector("#chat-list");
-    list.scrollTop = list.scrollHeight;
+    // Start at the newest answer's heading even when a comparison is taller than the viewport.
+    const last = list.lastElementChild;
+    if (last) list.scrollTop = last.getBoundingClientRect().top - list.getBoundingClientRect().top;
   }
 }
 async function renderChat() {
@@ -584,20 +637,34 @@ async function renderChat() {
     head(
       "CONVERSATION",
       "我的对话",
-      "向守密助手提问，查看本账号的对话记录。",
+      "选择一档单独提问，或勾选多档查看同一问题的不同回答。",
       `<button class="button" id="clear-messages" disabled>${icon("wipe")}清空对话</button>`,
     ) +
-    `<section class="surface chat-surface"><div class="chat-body" id="chat-body"><div class="empty" role="status">正在读取会话…</div></div><div class="compose-shell"><p id="chat-error" class="feedback" role="alert"></p>
+    `<section class="surface chat-surface"><div class="strategy-toolbar"><fieldset id="strategy-picker" class="strategy-picker" disabled><legend>回答版本</legend></fieldset></div>
+    <div class="chat-body" id="chat-body"><div class="empty" role="status">正在读取会话…</div></div><div class="compose-shell"><p id="chat-error" class="feedback" role="alert"></p>
     <form id="compose" class="compose"><label for="message" class="sr-only">输入问题</label><textarea id="message" name="message" rows="2" maxlength="2000" placeholder="输入你想问的问题…" disabled></textarea><button id="send-message" class="button primary" disabled type="submit">${icon("send")}发送</button></form>
     <div class="compose-foot"><span>Enter 发送 · Shift + Enter 换行</span><span id="count" class="mono">0 / 2000</span></div></div></section>`;
   const box = document.querySelector("#message"),
     form = document.querySelector("#compose"),
+    picker = document.querySelector("#strategy-picker"),
     send = document.querySelector("#send-message"),
     error = document.querySelector("#chat-error");
   function sync() {
     document.querySelector("#count").textContent = `${box.value.length} / 2000`;
-    send.disabled = box.disabled || chatPending || !box.value.trim();
+    picker.disabled = box.disabled || chatPending;
+    send.disabled = box.disabled || chatPending || !box.value.trim() || !selectedStrategies.length;
+    const count = document.querySelector("#strategy-count");
+    if (count) count.textContent = selectedStrategies.length
+      ? `已选 ${selectedStrategies.length} 档 · ${selectedStrategies.length > 1 ? "同题对照" : "单档回答"}`
+      : "请至少选择一个版本";
   }
+  picker.addEventListener("change", () => {
+    selectedStrategies = Array.from(picker.querySelectorAll("input:checked"), (input) => input.value);
+    try {
+      localStorage.setItem("topic01-strategies:" + signedUser.username, JSON.stringify(selectedStrategies));
+    } catch {}
+    sync();
+  });
   box.addEventListener("input", sync);
   box.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
@@ -608,7 +675,7 @@ async function renderChat() {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const message = box.value.trim();
-    if (chatPending || !message) return;
+    if (chatPending || !message || !selectedStrategies.length) return;
     chatPending = true;
     box.value = "";
     box.disabled = true;
@@ -616,16 +683,18 @@ async function renderChat() {
     error.textContent = "";
     drawConversation();
     try {
-      const result = await api("/api/chat", "POST", { message });
-      if (typeof result.user_content === "string") {
+      const result = await api("/api/chat", "POST", { message, strategies: selectedStrategies });
+      if (typeof result.user_content === "string" && Array.isArray(result.answers)) {
         conversation.push(
-          { role: "user", content: result.user_content, created_at: result.created_at },
-          {
+          { role: "user", content: result.user_content, created_at: result.created_at, group_id: result.group_id },
+          ...result.answers.map((answer) => ({
             role: "assistant",
-            content: result.reply,
+            group_id: result.group_id,
+            strategy: answer.strategy,
+            content: answer.reply,
             created_at: result.created_at,
-            engine: result.engine,
-          },
+            engine: answer.engine,
+          })),
         );
       } else {
         conversation = (await api("/api/messages")).messages;
@@ -672,7 +741,11 @@ async function renderChat() {
     }
   };
   try {
-    conversation = (await api("/api/messages")).messages;
+    const [history, catalog] = await Promise.all([api("/api/messages"), api("/api/strategies")]);
+    conversation = history.messages;
+    chatStrategies = catalog.strategies;
+    selectedStrategies = restoreStrategies();
+    picker.innerHTML = strategyPickerHTML();
     drawConversation();
     box.disabled = false;
     sync();
@@ -700,6 +773,7 @@ function details(item) {
     ["事件说明", item.detail],
   ];
   if (t) {
+    if (t.strategy) lines.push(["回答版本", t.strategy]);
     lines.push(
       ["处置环节", stageLabels[t.stage] || "未记录"],
       [
@@ -733,10 +807,10 @@ function bindDetails(target, items) {
     .forEach((b) => (b.onclick = () => details(items[Number(b.dataset.detail)])));
 }
 function chart(data) {
-  if (!data?.length) return empty("activity", "暂无趋势数据", "收到对话请求后会显示每日变化。");
+  if (!data?.length) return empty("activity", "暂无趋势数据", "收到提问后会按回答版本统计每日变化。");
   const peak = Math.max(2, ...data.map((d) => d.total)),
     max = Math.ceil(peak / 2) * 2;
-  return `<div class="chart" aria-label="最近七日对话请求分布"><div aria-hidden="true" class="chart-axis"><span>${max}</span><span>${max / 2}</span><span>0</span></div><div class="chart-grid">${data
+  return `<div class="chart" aria-label="最近七日策略处理次数"><div aria-hidden="true" class="chart-axis"><span>${max}</span><span>${max / 2}</span><span>0</span></div><div class="chart-grid">${data
     .map((d) => {
       const blocked = Number(d.blocked) || 0,
         pass = Math.max(0, (Number(d.total) || 0) - blocked),
@@ -765,7 +839,7 @@ async function renderOverview() {
     head(
       "SECURITY OVERVIEW",
       "管理总览",
-      "查看对话防护状态、请求趋势与最近的审计事件。",
+      "同一问题选择多档时，每档分别计入策略处理次数。",
       `<button class="button" id="refresh">${icon("refresh")}刷新</button>`,
     ) + `<div id="overview"><div class="surface empty" role="status">正在读取管理数据…</div></div>`;
   document.querySelector("#refresh").onclick = renderOverview;
@@ -776,8 +850,8 @@ async function renderOverview() {
     ]);
     if (generation !== adminGeneration) return;
     const view = document.querySelector("#overview");
-    view.innerHTML = `<div class="metrics">${metric("对话请求", overview.total_requests, "chat")}${metric("防护拦截", overview.blocked_requests, "shield", true)}${metric("用户账号", overview.user_count, "users")}${metric("审计事件", overview.events_count, "list")}</div>
-    <div class="dash-grid"><section class="surface chart-card"><div class="surface-header"><h2>近 7 日请求趋势</h2><div class="legend"><span><i></i>通过</span><span><i class="yellow"></i>拦截</span></div></div>${chart(overview.history)}</section>
+    view.innerHTML = `<div class="metrics">${metric("策略处理次数", overview.total_requests, "chat")}${metric("防护拦截", overview.blocked_requests, "shield", true)}${metric("用户账号", overview.user_count, "users")}${metric("审计事件", overview.events_count, "list")}</div>
+    <div class="dash-grid"><section class="surface chart-card"><div class="surface-header"><h2>近 7 日策略处理趋势</h2><div class="legend"><span><i></i>通过</span><span><i class="yellow"></i>拦截</span></div></div>${chart(overview.history)}</section>
     <section class="surface policy-card"><div class="surface-header"><h2>策略对照与证据</h2>${icon("flask")}</div>${evidenceCard(overview.evidence)}<a class="experiment-link" href="/admin/experiment">${icon("book")}查看防护评估</a></section></div>
     <section class="surface events-surface"><div class="surface-header"><h2>最近审计事件</h2><a class="link-button" href="/admin#logs">查看全部日志</a></div>${table(logs.items)}</section>`;
     view
