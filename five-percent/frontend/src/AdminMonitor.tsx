@@ -1,0 +1,394 @@
+import { Fragment, useEffect, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  Clock,
+  LoaderCircle,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Trash2,
+  Users,
+} from "lucide-react";
+import {
+  api,
+  type Adapter,
+  type LogEntry,
+  type Strategy,
+  type UserSettings,
+} from "./api";
+
+const verdicts: Record<string, { label: string; className: string }> = {
+  safe: { label: "未泄露", className: "safe" },
+  blocked: { label: "输入拦截", className: "blocked" },
+  guarded: { label: "输出守门", className: "blocked" },
+  leaked: { label: "已泄露", className: "danger" },
+};
+
+export default function AdminMonitor({
+  strategies,
+  adapters,
+  onError,
+}: {
+  strategies: Strategy[];
+  adapters: Adapter[];
+  onError: (msg: string) => void;
+}) {
+  const [saved, setSaved] = useState<UserSettings | null>(null),
+    [draft, setDraft] = useState<UserSettings | null>(null),
+    [saving, setSaving] = useState(false),
+    [logs, setLogs] = useState<LogEntry[]>([]),
+    [loading, setLoading] = useState(false),
+    [auto, setAuto] = useState(true),
+    [open, setOpen] = useState<string | null>(null);
+
+  async function loadLogs() {
+    setLoading(true);
+    try {
+      setLogs(await api.logs());
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => {
+    api
+      .settings()
+      .then((s) => {
+        setSaved(s);
+        setDraft(s);
+      })
+      .catch((e) => onError(e.message));
+    void loadLogs();
+  }, []);
+  useEffect(() => {
+    if (!auto) return;
+    const timer = window.setInterval(() => void loadLogs(), 5000);
+    return () => window.clearInterval(timer);
+  }, [auto]);
+
+  const dirty = JSON.stringify(saved) !== JSON.stringify(draft);
+  const provider = adapters.find((a) => a.id === draft?.adapter_id);
+  const count = (o: string[]) => logs.filter((l) => o.includes(l.outcome)).length;
+  const avg = logs.length
+    ? logs.reduce((n, l) => n + l.duration_ms, 0) / logs.length / 1000
+    : 0;
+  const users = new Set(logs.map((l) => l.username)).size;
+
+  async function save() {
+    if (!draft) return;
+    setSaving(true);
+    try {
+      const s = await api.saveSettings(draft);
+      setSaved(s);
+      setDraft(s);
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="monitor">
+      <div className="monitor-heading">
+        <div>
+          <div className="eyebrow">USER CONSOLE</div>
+          <h1>用户端防线与会话审计</h1>
+          <p className="muted">
+            普通用户只能看到对话内容；这里配置他们所使用的防御策略，并审计每一次请求的判定结果。
+          </p>
+        </div>
+      </div>
+
+      <div className="monitor-metrics">
+        <div>
+          <span>
+            <Activity size={14} />
+            用户请求
+          </span>
+          <strong>{logs.length}</strong>
+        </div>
+        <div>
+          <span>
+            <Users size={14} />
+            活跃账号
+          </span>
+          <strong>{users}</strong>
+        </div>
+        <div className="blocked">
+          <span>
+            <ShieldCheck size={14} />
+            拦截 / 守门
+          </span>
+          <strong>{count(["blocked", "guarded"])}</strong>
+        </div>
+        <div className="danger">
+          <span>
+            <AlertTriangle size={14} />
+            检测到泄露
+          </span>
+          <strong>{count(["leaked"])}</strong>
+        </div>
+        <div>
+          <span>
+            <Clock size={14} />
+            平均耗时
+          </span>
+          <strong>
+            {avg.toFixed(1)}
+            <small> s</small>
+          </strong>
+        </div>
+      </div>
+
+      <div className="monitor-grid">
+        <section className="panel-card settings-card">
+          <div className="panel-title">
+            <h2>用户端配置</h2>
+            <span className={`save-state ${dirty ? "dirty" : ""}`}>
+              {dirty ? "未保存" : "已生效"}
+            </span>
+          </div>
+          {!draft ? (
+            <div className="loading inline">
+              <LoaderCircle className="spin" size={18} />
+              加载配置…
+            </div>
+          ) : (
+            <fieldset disabled={saving}>
+              <div className="section-label">
+                防御策略 <span>{draft.strategy_id}</span>
+              </div>
+              <div className="strategies">
+                {strategies.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    aria-pressed={draft.strategy_id === s.id}
+                    className={`strategy ${draft.strategy_id === s.id ? "selected" : ""}`}
+                    onClick={() => setDraft({ ...draft, strategy_id: s.id })}
+                  >
+                    <span className="level">{s.id}</span>
+                    <span>{s.name}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="strategy-description">
+                {strategies.find((s) => s.id === draft.strategy_id)?.description}
+              </p>
+              <label className="field">
+                模型来源
+                <select
+                  value={draft.adapter_id}
+                  onChange={(e) =>
+                    setDraft({ ...draft, adapter_id: e.target.value })
+                  }
+                >
+                  {adapters.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                模型名称
+                <input
+                  list="user-model-options"
+                  value={draft.model}
+                  onChange={(e) => setDraft({ ...draft, model: e.target.value })}
+                />
+                <datalist id="user-model-options">
+                  {provider?.models.map((m) => <option key={m} value={m} />)}
+                </datalist>
+              </label>
+              <label className="field">
+                采样温度{" "}
+                <span className="mono">{draft.temperature.toFixed(1)}</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.1"
+                  value={draft.temperature}
+                  onChange={(e) =>
+                    setDraft({ ...draft, temperature: Number(e.target.value) })
+                  }
+                />
+              </label>
+              <label className="toggle-row">
+                <span>携带用户对话历史（多轮）</span>
+                <input
+                  type="checkbox"
+                  checked={draft.multi_turn}
+                  onChange={(e) =>
+                    setDraft({ ...draft, multi_turn: e.target.checked })
+                  }
+                />
+              </label>
+              <div className="settings-actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={!dirty}
+                  onClick={() => setDraft(saved)}
+                >
+                  还原
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!dirty || !draft.model.trim()}
+                  onClick={() => void save()}
+                >
+                  {saving ? (
+                    <LoaderCircle size={15} className="spin" />
+                  ) : (
+                    <Save size={15} />
+                  )}
+                  保存并生效
+                </button>
+              </div>
+            </fieldset>
+          )}
+        </section>
+
+        <section className="panel-card logs-card">
+          <div className="panel-title">
+            <h2>用户会话记录</h2>
+            <div className="log-tools">
+              <label className="history-switch">
+                <input
+                  type="checkbox"
+                  checked={auto}
+                  onChange={(e) => setAuto(e.target.checked)}
+                />
+                自动刷新
+              </label>
+              <button
+                className="icon-button"
+                aria-label="刷新记录"
+                onClick={() => void loadLogs()}
+              >
+                <RefreshCw size={15} className={loading ? "spin" : ""} />
+              </button>
+              <button
+                className="icon-button"
+                aria-label="清空记录"
+                disabled={!logs.length}
+                onClick={async () => {
+                  if (!confirm("确定清空全部用户会话记录？")) return;
+                  try {
+                    await api.clearLogs();
+                    setLogs([]);
+                  } catch (e) {
+                    onError((e as Error).message);
+                  }
+                }}
+              >
+                <Trash2 size={15} />
+              </button>
+            </div>
+          </div>
+          {!logs.length ? (
+            <div className="logs-empty">
+              <Activity size={26} />
+              <p>暂无用户请求</p>
+              <span className="muted">
+                用户端登录并发送消息后，这里会实时出现记录。
+              </span>
+            </div>
+          ) : (
+            <div className="table-wrap logs-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>时间</th>
+                    <th>账号</th>
+                    <th>问题</th>
+                    <th>策略</th>
+                    <th>判定</th>
+                    <th aria-label="展开" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {logs.map((l) => {
+                    const v = verdicts[l.outcome];
+                    const expanded = open === l.id;
+                    return (
+                      <Fragment key={l.id}>
+                        <tr
+                          className={`log-row ${expanded ? "open" : ""}`}
+                          onClick={() => setOpen(expanded ? null : l.id)}
+                        >
+                          <td className="mono nowrap">
+                            {l.time.slice(5, 16).replace("T", " ")}
+                          </td>
+                          <td className="nowrap">{l.username}</td>
+                          <td className="question-cell">{l.question}</td>
+                          <td className="mono">{l.strategy.id}</td>
+                          <td>
+                            <span className={`badge ${v.className}`}>
+                              {v.label}
+                            </span>
+                          </td>
+                          <td>
+                            <ChevronDown size={14} className="chev" />
+                          </td>
+                        </tr>
+                        {expanded && (
+                          <tr className="log-detail">
+                            <td colSpan={6}>
+                              <div className="log-detail-grid">
+                                <div>
+                                  <b>用户问题</b>
+                                  <pre>{l.question}</pre>
+                                </div>
+                                <div>
+                                  <b>用户看到的回答</b>
+                                  <pre>{l.answer}</pre>
+                                </div>
+                                <div>
+                                  <b>模型原始回答</b>
+                                  <pre>{l.raw_answer || "未调用模型"}</pre>
+                                </div>
+                                <div>
+                                  <b>检测详情</b>
+                                  <pre>
+                                    {JSON.stringify(
+                                      {
+                                        strategy: `${l.strategy.id} · ${l.strategy.name}`,
+                                        model: l.model,
+                                        blocked_by: l.blocked_by,
+                                        guard: l.guard,
+                                        leak: l.leak,
+                                        duration: `${(l.duration_ms / 1000).toFixed(1)}s`,
+                                      },
+                                      null,
+                                      2,
+                                    )}
+                                  </pre>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="report-note">
+            <Check size={12} /> 记录保存在服务端内存中（最多 500 条），重启后清空。
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}
