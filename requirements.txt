@@ -1,3 +1,2 @@
-# 独立网页版本只需要 Python 3.10+ 标准库。
-# 下列依赖供 legacy/streamlit 演示和绘图使用。
--r legacy/streamlit/requirements.txt
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
