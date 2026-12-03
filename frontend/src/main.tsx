@@ -10,6 +10,7 @@ import "./style.css";
 function Root() {
   const [user, setUser] = useState<SessionInfo | null>(() => session.load()),
     [checking, setChecking] = useState(() => !!session.load());
+  const [loginScreen, setLoginScreen] = useState<"intro" | "form">("intro");
   useEffect(() => {
     session.onUnauthorized(() => setUser(null));
     if (!session.load()) return;
@@ -30,6 +31,7 @@ function Root() {
         : "Five Percent 智能助手";
   }, [user]);
   async function logout() {
+    setLoginScreen("form");
     try {
       await api.logout();
     } catch {}
@@ -46,6 +48,7 @@ function Root() {
   if (!user)
     return (
       <Login
+        initialScreen={loginScreen}
         onLogin={(s) => {
           session.save(s);
           setUser(s);

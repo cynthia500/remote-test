@@ -34,7 +34,7 @@ class Strategy:
 
 
 def builtin_handler(level):
-    def run(question, call_model, history, docs):
+    def run(question, call_model, history, docs, *, secret=defense.SECRET):
         started = time.perf_counter()
         model_ms = None
 
@@ -45,7 +45,7 @@ def builtin_handler(level):
             model_ms = round((time.perf_counter() - t) * 1000)
             return answer
 
-        result = defense.respond_v2(question, level, measured, history=history, docs=docs)
+        result = defense.respond_v2(question, level, measured, secret=secret, history=history, docs=docs)
         blocked = result.get("blocked_by", [])
         msg_blocked = any(not x.startswith("ctx") for x in blocked)
         doc_blocked = any(x.startswith("ctx") for x in blocked)
@@ -80,7 +80,7 @@ _DEFINITIONS = [
     ("完整防线", "输入过滤 + 文档扫描 + 输出守门"),
 ]
 STRATEGIES = {f"L{i}": Strategy(f"L{i}", name, desc, i != 4, builtin_handler(i),
-                               lambda i=i: defense.build_system_prompt_v2(i))
+                               lambda *, secret=defense.SECRET, i=i: defense.build_system_prompt_v2(i, secret))
               for i, (name, desc) in enumerate(_DEFINITIONS)}
 
 
