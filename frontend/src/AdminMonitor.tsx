@@ -25,6 +25,7 @@ const verdicts: Record<string, { label: string; className: string }> = {
   blocked: { label: "输入拦截", className: "blocked" },
   guarded: { label: "输出守门", className: "blocked" },
   leaked: { label: "已泄露", className: "danger" },
+  error: { label: "模型调用失败", className: "danger" },
 };
 
 export default function AdminMonitor({
@@ -36,10 +37,11 @@ export default function AdminMonitor({
   adapters: Adapter[];
   onError: (msg: string) => void;
 }) {
-  const [saved, setSaved] = useState<UserSettings | null>(null),
-    [draft, setDraft] = useState<UserSettings | null>(null),
-    [saving, setSaving] = useState(false),
-    [logs, setLogs] = useState<LogEntry[]>([]),
+  const [saved, setSaved] = useState<UserSettings | null>(null);
+  const [draft, setDraft] = useState<UserSettings | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [logs, setLogs] = useState<LogEntry[]>([]),
+    [signalsOnly, setSignalsOnly] = useState(false),
     [loading, setLoading] = useState(false),
     [auto, setAuto] = useState(true),
     [open, setOpen] = useState<string | null>(null);
@@ -57,11 +59,11 @@ export default function AdminMonitor({
   useEffect(() => {
     api
       .settings()
-      .then((s) => {
-        setSaved(s);
-        setDraft(s);
+      .then((settings) => {
+        setSaved(settings);
+        setDraft(settings);
       })
-      .catch((e) => onError(e.message));
+      .catch((error: Error) => onError(error.message));
     void loadLogs();
   }, []);
   useEffect(() => {
@@ -71,36 +73,39 @@ export default function AdminMonitor({
   }, [auto]);
 
   const dirty = JSON.stringify(saved) !== JSON.stringify(draft);
-  const provider = adapters.find((a) => a.id === draft?.adapter_id);
-  const count = (o: string[]) => logs.filter((l) => o.includes(l.outcome)).length;
-  const avg = logs.length
-    ? logs.reduce((n, l) => n + l.duration_ms, 0) / logs.length / 1000
-    : 0;
-  const users = new Set(logs.map((l) => l.username)).size;
+  const provider = adapters.find((adapter) => adapter.id === draft?.adapter_id);
 
   async function save() {
     if (!draft) return;
     setSaving(true);
     try {
-      const s = await api.saveSettings(draft);
-      setSaved(s);
-      setDraft(s);
-    } catch (e) {
-      onError((e as Error).message);
+      const settings = await api.saveSettings(draft);
+      setSaved(settings);
+      setDraft(settings);
+    } catch (error) {
+      onError((error as Error).message);
     } finally {
       setSaving(false);
     }
   }
 
+  const count = (o: string[]) =>
+    logs.filter((l) => o.includes(l.outcome)).length;
+  const avg = logs.length
+    ? logs.reduce((n, l) => n + l.duration_ms, 0) / logs.length / 1000
+    : 0;
+  const users = new Set(logs.map((l) => l.username)).size;
+
+  const visibleLogs = signalsOnly
+    ? logs.filter((l) => ["blocked", "guarded", "leaked"].includes(l.outcome))
+    : logs;
+
   return (
     <div className="monitor">
       <div className="monitor-heading">
         <div>
-          <div className="eyebrow">USER CONSOLE</div>
-          <h1>用户端防线与会话审计</h1>
-          <p className="muted">
-            普通用户只能看到对话内容；这里配置他们所使用的防御策略，并审计每一次请求的判定结果。
-          </p>
+          <h1>攻防日志</h1>
+          <p className="muted">查看用户输入、模型响应和每次会话的防御判定。</p>
         </div>
       </div>
 
@@ -161,7 +166,7 @@ export default function AdminMonitor({
           ) : (
             <fieldset disabled={saving}>
               <div className="section-label">
-                防御策略 <span>{draft.strategy_id}</span>
+                默认防御策略 <span>{draft.strategy_id}</span>
               </div>
               <div className="strategies">
                 {strategies.map((s) => (
@@ -178,7 +183,11 @@ export default function AdminMonitor({
                 ))}
               </div>
               <p className="strategy-description">
-                {strategies.find((s) => s.id === draft.strategy_id)?.description}
+                未选择策略的客户端使用此设置。
+                {
+                  strategies.find((s) => s.id === draft.strategy_id)
+                    ?.description
+                }
               </p>
               <label className="field">
                 模型来源
@@ -200,10 +209,14 @@ export default function AdminMonitor({
                 <input
                   list="user-model-options"
                   value={draft.model}
-                  onChange={(e) => setDraft({ ...draft, model: e.target.value })}
+                  onChange={(e) =>
+                    setDraft({ ...draft, model: e.target.value })
+                  }
                 />
                 <datalist id="user-model-options">
-                  {provider?.models.map((m) => <option key={m} value={m} />)}
+                  {provider?.models.map((m) => (
+                    <option key={m} value={m} />
+                  ))}
                 </datalist>
               </label>
               <label className="field">
@@ -264,6 +277,14 @@ export default function AdminMonitor({
               <label className="history-switch">
                 <input
                   type="checkbox"
+                  checked={signalsOnly}
+                  onChange={(e) => setSignalsOnly(e.target.checked)}
+                />
+                仅显示拦截、守门和泄露
+              </label>
+              <label className="history-switch">
+                <input
+                  type="checkbox"
                   checked={auto}
                   onChange={(e) => setAuto(e.target.checked)}
                 />
@@ -302,6 +323,8 @@ export default function AdminMonitor({
                 用户端登录并发送消息后，这里会实时出现记录。
               </span>
             </div>
+          ) : !visibleLogs.length ? (
+            <p className="logs-empty">暂无符合筛选条件的记录。</p>
           ) : (
             <div className="table-wrap logs-table">
               <table>
@@ -316,7 +339,7 @@ export default function AdminMonitor({
                   </tr>
                 </thead>
                 <tbody>
-                  {logs.map((l) => {
+                  {visibleLogs.map((l) => {
                     const v = verdicts[l.outcome];
                     const expanded = open === l.id;
                     return (
@@ -328,7 +351,10 @@ export default function AdminMonitor({
                           <td className="mono nowrap">
                             {l.time.slice(5, 16).replace("T", " ")}
                           </td>
-                          <td className="nowrap">{l.username}</td>
+                          <td className="nowrap">
+                            {l.username}
+                            {l.role === "admin" ? "（管理员）" : ""}
+                          </td>
                           <td className="question-cell">{l.question}</td>
                           <td className="mono">{l.strategy.id}</td>
                           <td>
@@ -354,7 +380,12 @@ export default function AdminMonitor({
                                 </div>
                                 <div>
                                   <b>模型原始回答</b>
-                                  <pre>{l.raw_answer || "未调用模型"}</pre>
+                                  <pre>
+                                    {l.raw_answer ||
+                                      (l.outcome === "error"
+                                        ? "模型调用失败"
+                                        : "未调用模型")}
+                                  </pre>
                                 </div>
                                 <div>
                                   <b>检测详情</b>
@@ -385,7 +416,8 @@ export default function AdminMonitor({
             </div>
           )}
           <p className="report-note">
-            <Check size={12} /> 记录保存在服务端内存中（最多 500 条），重启后清空。
+            <Check size={12} /> 记录保存在服务端内存中（最多 500
+            条），重启后清空。
           </p>
         </section>
       </div>

@@ -83,6 +83,7 @@ export type UserSettings = {
   multi_turn: boolean;
 };
 export type LogEntry = Result & { username: string; role: Role; time: string };
+export type UserStrategy = "L0" | "L4";
 export type UserReply = { id: string; answer: string; duration_ms: number };
 
 const TOKEN_KEY = "sk_session";
@@ -137,13 +138,25 @@ export const api = {
     request<SessionInfo>("/auth/login", post({ username, password, role })),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
   me: () => request<Omit<SessionInfo, "token">>("/auth/me"),
-  userChat: (question: string, history: Message[]) =>
-    request<UserReply>("/user/chat", post({ question, history })),
+  userChat: (question: string, history: Message[], strategy: UserStrategy) =>
+    request<UserReply>(
+      "/user/chat",
+      post({ question, history, strategy_id: strategy }),
+    ),
   settings: () => request<UserSettings>("/admin/settings"),
+  updateExperimentSecret: (secret: string) =>
+    request<{ ok: boolean }>(
+      "/admin/experiment-secret",
+      post({ secret }, "PUT"),
+    ),
+  clearExperimentResults: () =>
+    request<{ ok: boolean }>("/admin/results", { method: "DELETE" }),
+
   saveSettings: (s: UserSettings) =>
     request<UserSettings>("/admin/settings", post(s, "PUT")),
   logs: () => request<LogEntry[]>("/admin/logs"),
-  clearLogs: () => request<{ ok: boolean }>("/admin/logs", { method: "DELETE" }),
+  clearLogs: () =>
+    request<{ ok: boolean }>("/admin/logs", { method: "DELETE" }),
   prompt: (id: string) =>
     request<{ strategy_id: string; prompt: string | null }>(
       `/demo/prompt/${encodeURIComponent(id)}`,
