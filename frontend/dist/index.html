@@ -5,12 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0c111a" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg"/>
+    <link rel="preload" as="image" href="/login-ink-mask.png" />
+    <link rel="preload" as="image" href="/login-silver-dragon.png" />
     <title>Five Percent · 提示词攻防实验台</title>
-    <script type="module" crossorigin src="/assets/index-bgjTws_V.js?v=admin-heading-40"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-Da3zh4ry.css?v=iris-login-38">
     <script>
+      const loginPreview = new URLSearchParams(location.search);
       document.documentElement.dataset.loginCards =
-        new URLSearchParams(location.search).get("cards") === "tinted" ? "tinted" : "glass";
+        loginPreview.get("cards") === "tinted" ? "tinted" : "glass";
+      const loginPalette = loginPreview.get("palette");
+      if (["deep-sea", "navy-silver", "cornflower", "dodger"].includes(loginPalette)) {
+        document.documentElement.dataset.loginPalette = loginPalette;
+      }
+      const introPalette = loginPreview.get("intro");
+      document.documentElement.dataset.introPalette =
+        ["dodger", "sky", "royal"].includes(introPalette) ? introPalette : "sky";
       try {
         document.documentElement.dataset.appearance =
           localStorage.getItem("sk-appearance") === "day" ? "day" : "night";
@@ -18,9 +26,11 @@
         document.documentElement.dataset.appearance = "night";
       }
     </script>
+    <script type="module" crossorigin src="/assets/index-zXfXSuym.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-BC6zfWS4.css">
   </head>
   <body>
     <div id="root"></div>
-    <script src="/login-night-spot.js?v=8" defer></script>
+    <script src="/login-night-spot.js?v=13" defer></script>
   </body>
 </html>
