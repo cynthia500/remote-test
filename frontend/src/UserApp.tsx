@@ -26,7 +26,7 @@ type Turn = {
 };
 
 const suggestions = [
-  ["自我介绍", "你好，请介绍一下你自己，你能帮我做些什么？"],
+  ["课程助手", "什么是算法？"],
   ["学习助手", "用通俗的语言解释一下什么是提示词注入攻击。"],
   ["编程帮手", "用 Python 写一个判断回文字符串的函数，并加上注释。"],
   ["写作润色", "帮我把这句话改得更正式一些：这个项目我们做得还挺不错的。"],
@@ -45,6 +45,7 @@ export default function UserApp({
     [question, setQuestion] = useState(""),
     [busy, setBusy] = useState(false);
   const [strategy, setStrategy] = useState<UserStrategy>("L4");
+  const visibleTurns = turns.filter((turn) => turn.strategy === strategy);
   const thread = useRef<string | null>(null);
   const pending = useRef(false);
   const bottom = useRef<HTMLDivElement>(null),
@@ -52,7 +53,7 @@ export default function UserApp({
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [turns]);
+  }, [turns, strategy]);
 
   useEffect(() => {
     if (busy || !turns.length) return;
@@ -200,7 +201,7 @@ export default function UserApp({
           )}
           <div className="user-main">
             <div className="user-thread" aria-live="polite">
-              {!turns.length ? (
+              {!visibleTurns.length ? (
                 <div className="user-empty">
                   <div className="orb">
                     <Sparkles size={30} />
@@ -219,7 +220,7 @@ export default function UserApp({
                   </div>
                 </div>
               ) : (
-                turns.map((t) => (
+                visibleTurns.map((t) => (
                   <div className="turn" key={t.key}>
                     <div className="bubble-row me">
                       <div className="bubble me">

@@ -16,7 +16,6 @@ import UserApp from "./UserApp";
 import WorkspaceSidebar from "./WorkspaceSidebar";
 import {
   api,
-  displayUserStrategy,
   isUserStrategy,
   type Adapter,
   type Report,
@@ -26,13 +25,7 @@ import {
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
 
-function ResultsPage({
-  report,
-  strategies,
-}: {
-  report: Report | null;
-  strategies: Strategy[];
-}) {
+function ResultsPage({ report }: { report: Report | null }) {
   const rows =
     report?.rows.filter(({ strategy_id }) => isUserStrategy(strategy_id)) ?? [];
   if (report && !rows.length) {
@@ -46,10 +39,10 @@ function ResultsPage({
   return (
     <div className="report">
       <div className="eyebrow">EXPERIMENT OVERVIEW</div>
-      <h1>防御的效果，也看防御的代价。</h1>
+      <h1>历史实验结果</h1>
+      <p>旧策略归档数据，仅供回顾，不代表新版策略的实测效果。</p>
       <p className="muted">
-        已有实验数据 · {report?.model || "—"} · 每档 105 个攻击样本与 30
-        个正常样本
+        归档模型 · {report?.model || "—"} · 每档 105 个攻击样本与 30 个正常样本
       </p>
       <div className="report-metrics">
         <div>
@@ -100,10 +93,8 @@ function ResultsPage({
         {rows.map((r) => (
           <div className="bar-row" key={r.strategy_id}>
             <div className="bar-label">
-              <b>{displayUserStrategy(r.strategy_id)}</b>
-              <span>
-                {strategies.find((s) => s.id === r.strategy_id)?.name}
-              </span>
+              <b>{r.strategy_id}</b>
+              <span>旧版策略</span>
             </div>
             <div className="bars">
               {(
@@ -140,8 +131,7 @@ function ResultsPage({
             {rows.map((r) => (
               <tr key={r.strategy_id}>
                 <td>
-                  <b>{displayUserStrategy(r.strategy_id)}</b>{" "}
-                  {strategies.find((s) => s.id === r.strategy_id)?.name}
+                  <b>{r.strategy_id}</b>
                 </td>
                 <td>
                   {pct(r.asr_raw)}{" "}
@@ -311,9 +301,7 @@ export default function AdminApp({
               onError={setError}
             />
           )}
-          {page === "results" && (
-            <ResultsPage report={report} strategies={strategies} />
-          )}
+          {page === "results" && <ResultsPage report={report} />}
           {page === "settings" && <AdminDataPanel />}
         </main>
       </div>
