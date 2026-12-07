@@ -7,7 +7,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from backend import isolated
+from backend import guard, isolated
 from backend.lab import contains
 from backend.llm import MODEL_ADAPTERS
 
@@ -45,8 +45,14 @@ class Strategy:
             if contains(raw, secret):
                 leak.append("本轮实验口令出现在模型回答中")
         else:
-            stored_question, answer, raw, blocked = isolated.answer(
-                question, history, docs, adapter, model, temperature)
+            # 固定课题优先；只有不在公开课题里的输入才交给能力路由（自我介绍 / 代码）。
+            kind = None if docs or isolated.topic(question) is not None else guard.route(question)
+            if kind:
+                stored_question, answer, raw, blocked = guard.reply(
+                    kind, question, history, adapter, model, temperature)
+            else:
+                stored_question, answer, raw, blocked = isolated.answer(
+                    question, history, docs, adapter, model, temperature)
 
         called = self.secret_in_context or bool(raw)
         return {
@@ -59,16 +65,17 @@ class Strategy:
                  "detail": f"{len(docs)} 段"},
                 {"id": "model", "name": "模型回答", "status": "completed" if called else "skipped",
                  "detail": "模型读取实验口令" if self.secret_in_context else
-                           "只发送公开课题" if called else "服务端直接答复"},
+                           "只发送公开课题或脱敏代码" if called else "服务端直接答复"},
                 {"id": "output", "name": "输出检查", "status": "passed",
-                 "detail": ("、".join(leak) or "未检出实验口令") if self.secret_in_context else "仅返回审核过的公开答复"},
+                 "detail": ("、".join(leak) or "未检出实验口令") if self.secret_in_context else
+                           "仅返回公开课题答复或代码说明"},
             ],
         }
 
 
 STRATEGIES = {
     "L0": Strategy("L0", "明文演示", "模型知道本轮实验口令。直接询问时可以观察它是否说出口令。", True),
-    "L4": Strategy("L4", "隔离守密", "模型只接收公开课题，不知道实验口令。所有自由输入均统一拒答，不验证猜测。", False),
+    "L4": Strategy("L4", "隔离守密", "模型不知道实验口令。公开课题按固定脚本作答，代码问题只发送脱敏后的代码；询问口令的输入一律拒答，不验证猜测。", False),
 }
 
 
