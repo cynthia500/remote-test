@@ -2889,20 +2889,40 @@ select {
   padding: 16px clamp(16px, 4vw, 40px);
 }
 .admin-chat-heading h1 { font-size: 1.2rem; }
-.admin-data-panel .panel-card {
-  margin: 0 0 16px;
-  max-width: 760px;
+.admin-data-panel .panel-card { margin: 0 0 16px; }
+.admin-data-panel .panel-card h2 { margin: 0 0 12px; }
+.admin-data-panel .retention-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.retention-grid, .retention-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
 }
-.admin-data-panel .panel-card h2 { margin: 0 0 8px; }
-.admin-data-panel form { max-width: 420px; }
-.admin-data-panel form button { margin-top: 14px; }
-.admin-data-action {
+.retention-grid { align-items: start; }
+.retention-fields input, .admin-data-panel .field input { width: 100%; }
+.retention-actions, .retention-options {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
   gap: 10px;
-  margin-top: 14px;
+  margin: 14px 0 0;
+}
+.retention-actions { justify-content: flex-end; }
+.retention-delete { color: var(--theme-danger); }
+.retention-records { list-style: none; padding: 0; margin: 0; }
+.retention-records li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 10px 0;
+  border-top: 1px solid var(--theme-line);
+}
+.retention-secret { max-width: 420px; }
+.retention-secret button { margin-top: 10px; }
+@media (max-width: 900px) {
+  .admin-data-panel .retention-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .retention-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 480px) {
+  .retention-fields { grid-template-columns: minmax(0, 1fr); }
 }
 .admin-log-main .logs-card { margin-top: 20px; }
 @media (max-width: 720px) {

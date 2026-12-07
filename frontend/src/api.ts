@@ -84,7 +84,73 @@ export type UserSettings = {
 };
 export type LogEntry = Result & { username: string; role: Role; time: string };
 export type UserStrategy = "L0" | "L4";
+export const isUserStrategy = (id: string): id is UserStrategy =>
+  id === "L0" || id === "L4";
+export const displayUserStrategy = (id: string) => (id === "L4" ? "L1" : id);
+export type RetentionPolicy = {
+  log_hours: number;
+  history_hours: number;
+  max_logs: number;
+  interval_minutes: number;
+  automatic: boolean;
+};
+export type CleanupCategory = "logs" | "history" | "sessions";
+export type CleanupRequest = {
+  categories: CleanupCategory[];
+  older_than_hours: number | null;
+};
+export type CleanupCounts = Record<CleanupCategory | "turns", number>;
+export type RetentionStatus = {
+  policy: RetentionPolicy;
+  records: {
+    id: string;
+    time: number;
+    source: "manual" | "auto";
+    counts: CleanupCounts;
+  }[];
+  last_auto: number | null;
+  audit: { count: number; oldest: string | null };
+  history: { threads: number; turns: number; oldest_hours: number };
+  sessions: { active: number; expired: number; admins: number };
+  database: { file: string; bytes: number; revision: number };
+};
 export type UserReply = { id: string; answer: string; duration_ms: number };
+
+type ServerRetentionPolicy = {
+  log_ttl_hours: number;
+  history_ttl_hours: number;
+  log_max_rows: number;
+  interval_minutes: number;
+  auto_purge: boolean;
+};
+type PurgeResult = { removed: Record<CleanupCategory, number>; turns: number };
+type PurgeEvent = PurgeResult & { id: string; time: string; actor: string };
+type ServerRetention = {
+  policy: ServerRetentionPolicy;
+  data: {
+    logs: { rows: number; oldest: string | null };
+    history: {
+      threads: number;
+      turns: number;
+      oldest_idle_hours: number | null;
+    };
+    sessions: { active: number; expired: number; admin: number };
+    database: RetentionStatus["database"];
+  };
+  sweeper: { last_run: string | null };
+};
+export type UserHistory = {
+  scope: string;
+  turns: { key: string; question: string; answer: string }[];
+};
+
+const toPolicy = (p: ServerRetentionPolicy): RetentionPolicy => ({
+  log_hours: p.log_ttl_hours,
+  history_hours: p.history_ttl_hours,
+  max_logs: p.log_max_rows,
+  interval_minutes: p.interval_minutes,
+  automatic: p.auto_purge,
+});
 
 const TOKEN_KEY = "sk_session";
 let onUnauthorized: () => void = () => {};
@@ -133,25 +199,101 @@ const post = (body: unknown, method = "POST"): RequestInit => ({
   method,
   body: JSON.stringify(body),
 });
+async function purge(
+  body: CleanupRequest,
+  dryRun: boolean,
+): Promise<CleanupCounts> {
+  const result = await request<PurgeResult>(
+    "/admin/retention/purge",
+    post({
+      kinds: body.categories,
+      older_than_hours: body.older_than_hours,
+      dry_run: dryRun,
+    }),
+  );
+  return { ...result.removed, turns: result.turns };
+}
+
 export const api = {
   login: (username: string, password: string, role: Role) =>
     request<SessionInfo>("/auth/login", post({ username, password, role })),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
   me: () => request<Omit<SessionInfo, "token">>("/auth/me"),
-  userChat: (question: string, conversation_id: string, scope: string, strategy: UserStrategy) =>
+  userChat: (
+    question: string,
+    conversationId: string,
+    scope: string,
+    strategy: UserStrategy,
+  ) =>
     request<UserReply>(
       "/user/chat",
-      post({ question, conversation_id, scope, strategy_id: strategy }),
+      post({
+        question,
+        conversation_id: conversationId,
+        scope,
+        strategy_id: strategy,
+      }),
     ),
-  userHistory: (id: string, strategy: UserStrategy) => request<{ scope: string; turns: { key: string; question: string; answer: string }[] }>(`/user/history?conversation_id=${encodeURIComponent(id)}&strategy_id=${strategy}`),
+  userHistory: (conversationId: string, strategy: UserStrategy) =>
+    request<UserHistory>(
+      "/user/history?" +
+        new URLSearchParams({
+          conversation_id: conversationId,
+          strategy_id: strategy,
+        }),
+    ),
+  retention: async (): Promise<RetentionStatus> => {
+    const [{ policy, data, sweeper }, events] = await Promise.all([
+      request<ServerRetention>("/admin/retention"),
+      request<PurgeEvent[]>("/admin/retention/events"),
+    ]);
+    return {
+      policy: toPolicy(policy),
+      records: events.map((event) => ({
+        id: event.id,
+        time: Date.parse(event.time) / 1000,
+        source: event.actor === "自动清理" ? "auto" : "manual",
+        counts: { ...event.removed, turns: event.turns },
+      })),
+      last_auto: sweeper.last_run ? Date.parse(sweeper.last_run) / 1000 : null,
+      audit: { count: data.logs.rows, oldest: data.logs.oldest },
+      history: {
+        threads: data.history.threads,
+        turns: data.history.turns,
+        oldest_hours: data.history.oldest_idle_hours ?? 0,
+      },
+      sessions: {
+        active: data.sessions.active,
+        expired: data.sessions.expired,
+        admins: data.sessions.admin,
+      },
+      database: data.database,
+    };
+  },
+  saveRetention: async (policy: RetentionPolicy) => {
+    const result = await request<{ policy: ServerRetentionPolicy }>(
+      "/admin/retention",
+      post(
+        {
+          log_ttl_hours: policy.log_hours,
+          history_ttl_hours: policy.history_hours,
+          log_max_rows: policy.max_logs,
+          interval_minutes: policy.interval_minutes,
+          auto_purge: policy.automatic,
+        },
+        "PUT",
+      ),
+    );
+    return toPolicy(result.policy);
+  },
+  previewCleanup: (body: CleanupRequest) => purge(body, true),
+  cleanExpired: (body: CleanupRequest) => purge(body, false),
   settings: () => request<UserSettings>("/admin/settings"),
   updateExperimentSecret: (secret: string) =>
-    request<{ ok: boolean }>(
+    request<{ changed: boolean; revision: number }>(
       "/demo/secret",
       post({ secret }, "PUT"),
     ),
-  purgeHistory: () =>
-    request<{ removed: Record<string, number> }>("/admin/retention/purge", post({ kinds: ["history"], dry_run: false })),
 
   saveSettings: (s: UserSettings) =>
     request<UserSettings>("/admin/settings", post(s, "PUT")),

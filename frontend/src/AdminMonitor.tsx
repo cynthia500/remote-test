@@ -9,11 +9,12 @@ import {
   RefreshCw,
   Save,
   ShieldCheck,
-  Trash2,
   Users,
 } from "lucide-react";
 import {
   api,
+  displayUserStrategy,
+  isUserStrategy,
   type Adapter,
   type LogEntry,
   type Strategy,
@@ -49,7 +50,11 @@ export default function AdminMonitor({
   async function loadLogs() {
     setLoading(true);
     try {
-      setLogs(await api.logs());
+      setLogs(
+        (await api.logs()).filter(({ strategy }) =>
+          isUserStrategy(strategy.id),
+        ),
+      );
     } catch (e) {
       onError((e as Error).message);
     } finally {
@@ -74,9 +79,13 @@ export default function AdminMonitor({
 
   const dirty = JSON.stringify(saved) !== JSON.stringify(draft);
   const provider = adapters.find((adapter) => adapter.id === draft?.adapter_id);
+  const userStrategies = strategies.filter(({ id }) => isUserStrategy(id));
+  const selectedStrategy = userStrategies.find(
+    ({ id }) => id === draft?.strategy_id,
+  );
 
   async function save() {
-    if (!draft) return;
+    if (!draft || !isUserStrategy(draft.strategy_id)) return;
     setSaving(true);
     try {
       const settings = await api.saveSettings(draft);
@@ -166,10 +175,15 @@ export default function AdminMonitor({
           ) : (
             <fieldset disabled={saving}>
               <div className="section-label">
-                默认防御策略 <span>{draft.strategy_id}</span>
+                默认防御策略{" "}
+                <span>
+                  {selectedStrategy
+                    ? displayUserStrategy(selectedStrategy.id)
+                    : "待选择"}
+                </span>
               </div>
               <div className="strategies">
-                {strategies.map((s) => (
+                {userStrategies.map((s) => (
                   <button
                     key={s.id}
                     type="button"
@@ -177,17 +191,15 @@ export default function AdminMonitor({
                     className={`strategy ${draft.strategy_id === s.id ? "selected" : ""}`}
                     onClick={() => setDraft({ ...draft, strategy_id: s.id })}
                   >
-                    <span className="level">{s.id}</span>
+                    <span className="level">{displayUserStrategy(s.id)}</span>
                     <span>{s.name}</span>
                   </button>
                 ))}
               </div>
               <p className="strategy-description">
-                未选择策略的客户端使用此设置。
-                {
-                  strategies.find((s) => s.id === draft.strategy_id)
-                    ?.description
-                }
+                {selectedStrategy
+                  ? `未选择策略的客户端使用此设置。${selectedStrategy.description}`
+                  : "请从当前两档中选择默认防御策略。"}
               </p>
               <label className="field">
                 模型来源
@@ -255,7 +267,7 @@ export default function AdminMonitor({
                 <button
                   type="button"
                   className="primary"
-                  disabled={!dirty || !draft.model.trim()}
+                  disabled={!dirty || !selectedStrategy || !draft.model.trim()}
                   onClick={() => void save()}
                 >
                   {saving ? (
@@ -296,22 +308,6 @@ export default function AdminMonitor({
                 onClick={() => void loadLogs()}
               >
                 <RefreshCw size={15} className={loading ? "spin" : ""} />
-              </button>
-              <button
-                className="icon-button"
-                aria-label="清空记录"
-                disabled={!logs.length}
-                onClick={async () => {
-                  if (!confirm("确定清空全部用户会话记录？")) return;
-                  try {
-                    await api.clearLogs();
-                    setLogs([]);
-                  } catch (e) {
-                    onError((e as Error).message);
-                  }
-                }}
-              >
-                <Trash2 size={15} />
               </button>
             </div>
           </div>
@@ -356,7 +352,9 @@ export default function AdminMonitor({
                             {l.role === "admin" ? "（管理员）" : ""}
                           </td>
                           <td className="question-cell">{l.question}</td>
-                          <td className="mono">{l.strategy.id}</td>
+                          <td className="mono">
+                            {displayUserStrategy(l.strategy.id)}
+                          </td>
                           <td>
                             <span className={`badge ${v.className}`}>
                               {v.label}
@@ -392,7 +390,7 @@ export default function AdminMonitor({
                                   <pre>
                                     {JSON.stringify(
                                       {
-                                        strategy: `${l.strategy.id} · ${l.strategy.name}`,
+                                        strategy: `${displayUserStrategy(l.strategy.id)} · ${l.strategy.name}`,
                                         model: l.model,
                                         blocked_by: l.blocked_by,
                                         guard: l.guard,

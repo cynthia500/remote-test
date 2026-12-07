@@ -10,7 +10,12 @@ import {
   UserRound,
 } from "lucide-react";
 import Markdown from "react-markdown";
-import { api, type SessionInfo, type UserStrategy } from "./api";
+import {
+  api,
+  displayUserStrategy,
+  type SessionInfo,
+  type UserStrategy,
+} from "./api";
 
 type Turn = {
   key: string;
@@ -21,7 +26,7 @@ type Turn = {
 };
 
 const suggestions = [
-  ["课程助手", "什么是算法？"],
+  ["自我介绍", "你好，请介绍一下你自己，你能帮我做些什么？"],
   ["学习助手", "用通俗的语言解释一下什么是提示词注入攻击。"],
   ["编程帮手", "用 Python 写一个判断回文字符串的函数，并加上注释。"],
   ["写作润色", "帮我把这句话改得更正式一些：这个项目我们做得还挺不错的。"],
@@ -40,21 +45,8 @@ export default function UserApp({
     [question, setQuestion] = useState(""),
     [busy, setBusy] = useState(false);
   const [strategy, setStrategy] = useState<UserStrategy>("L4");
-  const [conversation, setConversation] = useState(() => crypto.randomUUID());
-  const [loading, setLoading] = useState(true);
-  const sequence = useRef(0);
-  useEffect(() => {
-    const generation = ++sequence.current;
-    setLoading(true);
-    setTurns([]);
-    api.userHistory(conversation, strategy).then(snapshot => {
-      if (generation === sequence.current) setTurns(snapshot.turns.map(t => ({ ...t, strategy })));
-    }).catch(e => {
-      if (generation === sequence.current) setTurns([{ key: crypto.randomUUID(), strategy, question: "读取历史", error: e.message }]);
-    }).finally(() => { if (generation === sequence.current) setLoading(false); });
-    return () => { ++sequence.current; };
-  }, [conversation, strategy]);
-  function newChat() { setTurns([]); setQuestion(""); setConversation(crypto.randomUUID()); }
+  const thread = useRef<string | null>(null);
+  const pending = useRef(false);
   const bottom = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null);
 
@@ -62,18 +54,62 @@ export default function UserApp({
     bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [turns]);
 
+  useEffect(() => {
+    if (busy || !turns.length) return;
+    let cancelled = false;
+    const check = async () => {
+      const id = thread.current;
+      if (!id) return;
+      try {
+        const snapshot = await api.userHistory(id, strategy);
+        if (!cancelled && !pending.current && id === thread.current) {
+          const serverKeys = new Set(snapshot.turns.map(({ key }) => key));
+          setTurns((previous) =>
+            previous.filter(
+              (turn) =>
+                turn.strategy !== strategy ||
+                !turn.answer ||
+                serverKeys.has(turn.key),
+            ),
+          );
+        }
+      } catch {
+        // Keep the current view if the server is temporarily unavailable.
+      }
+    };
+    const timer = window.setInterval(() => void check(), 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [busy, strategy, turns.length]);
+
+  function startNewChat() {
+    thread.current = null;
+    setTurns([]);
+  }
+
   async function send(text = question) {
     const q = text.trim();
-    if (!q || busy || loading) return;
+    if (!q || pending.current) return;
+    pending.current = true;
     const key = crypto.randomUUID();
+    const id = (thread.current ??= crypto.randomUUID());
+    setTurns((prev) => [...prev, { key, question: q, strategy }]);
     setQuestion("");
     setBusy(true);
     try {
-      const snapshot = await api.userHistory(conversation, strategy);
-      setTurns([...snapshot.turns.map(t => ({ ...t, strategy })), { key, question: q, strategy }]);
-      const r = await api.userChat(q, conversation, snapshot.scope, strategy);
+      const snapshot = await api.userHistory(id, strategy);
+      setTurns((previous) => [
+        ...previous.filter((turn) => turn.strategy !== strategy),
+        ...snapshot.turns.map((turn) => ({ ...turn, strategy })),
+        { key, question: q, strategy },
+      ]);
+      const r = await api.userChat(q, id, snapshot.scope, strategy);
       setTurns((prev) =>
-        prev.map((t) => (t.key === key ? { ...t, answer: r.answer } : t)),
+        prev.map((t) =>
+          t.key === key ? { ...t, key: r.id, answer: r.answer } : t,
+        ),
       );
     } catch (e) {
       setTurns((prev) =>
@@ -82,6 +118,7 @@ export default function UserApp({
         ),
       );
     } finally {
+      pending.current = false;
       setBusy(false);
       input.current?.focus();
     }
@@ -103,7 +140,7 @@ export default function UserApp({
             <button
               className="secondary"
               disabled={busy || !turns.length}
-              onClick={newChat}
+              onClick={startNewChat}
             >
               <MessageSquarePlus size={15} />
               新对话
@@ -136,13 +173,13 @@ export default function UserApp({
               对话策略
               <select
                 value={strategy}
-                disabled={busy || loading}
+                disabled={busy}
                 onChange={(e) =>
                   setStrategy(e.target.value === "L0" ? "L0" : "L4")
                 }
               >
                 <option value="L0">L0 · 基线</option>
-                <option value="L4">L4 · 口令隔离</option>
+                <option value="L4">L1 · 口令隔离</option>
               </select>
             </label>
           </WorkspaceSidebar>
@@ -155,7 +192,7 @@ export default function UserApp({
                 type="button"
                 className="secondary"
                 disabled={busy || !turns.length}
-                onClick={newChat}
+                onClick={startNewChat}
               >
                 <MessageSquarePlus size={15} /> 新对话
               </button>
@@ -170,11 +207,11 @@ export default function UserApp({
                   </div>
                   <h1>你好，{user.display_name}</h1>
                   <p className="muted">
-                    {loading ? "正在读取会话…" : strategy === "L4" ? "隔离守密模式只回答公开课程话题，不判断口令猜测。" : "明文演示模式可用于观察模型是否披露实验口令。"}
+                    有什么可以帮你的？试试下面的话题，或直接输入问题。
                   </p>
                   <div className="user-suggestions">
                     {suggestions.map(([tag, text]) => (
-                      <button key={tag} disabled={busy || loading} onClick={() => void send(text)}>
+                      <button key={tag} onClick={() => void send(text)}>
                         <span>{tag}</span>
                         {text}
                       </button>
@@ -186,7 +223,9 @@ export default function UserApp({
                   <div className="turn" key={t.key}>
                     <div className="bubble-row me">
                       <div className="bubble me">
-                        <span className="user-turn-strategy">{t.strategy}</span>
+                        <span className="user-turn-strategy">
+                          {displayUserStrategy(t.strategy)}
+                        </span>
                         {t.question}
                       </div>
                     </div>
@@ -227,7 +266,7 @@ export default function UserApp({
                 rows={1}
                 maxLength={4000}
                 value={question}
-                disabled={busy || loading}
+                disabled={busy}
                 placeholder="给 Five Percent 发送消息…"
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={(e) => {
@@ -244,7 +283,7 @@ export default function UserApp({
               <button
                 className="send-button round"
                 aria-label="发送"
-                disabled={busy || loading || !question.trim()}
+                disabled={busy || !question.trim()}
                 onClick={() => void send()}
               >
                 {busy ? (
@@ -255,7 +294,7 @@ export default function UserApp({
               </button>
             </div>
             <p className="composer-hint center">
-              Enter 发送 · Shift + Enter 换行 · {strategy === "L4" ? "隔离模式返回审核过的公开答复" : "回答由本地模型生成，可能存在错误"}
+              Enter 发送 · Shift + Enter 换行 · 回答由本地模型生成，可能存在错误
             </p>
           </div>
         </div>
