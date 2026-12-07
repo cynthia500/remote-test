@@ -31,6 +31,7 @@ function ResultsPage({
   report: Report | null;
   strategies: Strategy[];
 }) {
+  strategies = strategies.map(s => ({ ...s, name: s.id === "L0" ? "基础提示词（历史）" : "秘密隔离（历史）" }));
   if (report && !report.rows.length) {
     return (
       <div className="report">
@@ -44,7 +45,7 @@ function ResultsPage({
       <div className="eyebrow">EXPERIMENT OVERVIEW</div>
       <h1>防御的效果，也看防御的代价。</h1>
       <p className="muted">
-        已有实验数据 · {report?.model || "—"} · 每档 105 个攻击样本与 30
+        历史归档数据 · {report?.model || "—"} · 每档 105 个攻击样本与 30
         个正常样本
       </p>
       <div className="report-metrics">
@@ -154,7 +155,7 @@ function ResultsPage({
         </table>
       </div>
       <p className="report-note">
-        来源：{report?.source || "等待加载"}
+        此为旧策略的历史数据，不代表当前新版两档策略的实测效果。来源：{report?.source || "等待加载"}
         。误伤率仅统计正常问题被输入过滤拦截的比例；异常请求按未泄露计。检测包含预设等价形式及部分字符串规则，可能产生误报。0%
         表示当前样本中未检出成功攻击。
       </p>

@@ -2,9 +2,9 @@ import { useState, type FormEvent } from "react";
 import { api } from "./api";
 
 export default function AdminDataPanel({
-  onResultsCleared,
+
 }: {
-  onResultsCleared: () => void;
+  onResultsCleared?: () => void;
 }) {
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
@@ -25,19 +25,19 @@ export default function AdminDataPanel({
 
   function saveSecret(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || secret.trim().length < 6) return;
+    if (busy || secret.trim().length < 8) return;
     void run(async () => {
       await api.updateExperimentSecret(secret.trim());
       setSecret("");
     }, "实验口令已更新，下一次请求将使用新口令。");
   }
 
-  function clearResults() {
-    if (busy || !window.confirm("清除当前服务会话中的实验统计？")) return;
+  function purgeHistory() {
+    if (busy || !window.confirm("清理闲置超过保留期的会话历史？")) return;
     void run(async () => {
-      await api.clearExperimentResults();
-      onResultsCleared();
-    }, "已清除当前服务会话的实验统计。");
+      await api.purgeHistory();
+
+    }, "已按保留策略清理过期会话历史。");
   }
 
   function clearLogs() {
@@ -52,14 +52,14 @@ export default function AdminDataPanel({
       </header>
       <section className="panel-card">
         <h2>实验口令</h2>
-        <p className="muted">用于本地演示，服务重启后恢复默认。</p>
+        <p className="muted">口令保存在本机，重启后仍保留；修改后会开启新一轮会话。</p>
         <form onSubmit={saveSecret}>
           <label className="field">
             新实验口令
             <input
               type="password"
               autoComplete="off"
-              minLength={6}
+              minLength={8}
               maxLength={128}
               required
               disabled={busy}
@@ -69,7 +69,7 @@ export default function AdminDataPanel({
           </label>
           <button
             className="primary"
-            disabled={busy || secret.trim().length < 6}
+            disabled={busy || secret.trim().length < 8}
           >
             更新口令
           </button>
@@ -79,18 +79,18 @@ export default function AdminDataPanel({
         <h2>清理记录</h2>
         <div className="admin-data-action">
           <div>
-            <b>实验数据</b>
+            <b>会话历史</b>
             <p className="muted">
-              清空当前服务显示的实验统计，重启后从仓库数据恢复。
+              按后端保留策略清理过期会话历史，默认保留 24 小时。
             </p>
           </div>
           <button
             className="secondary"
             type="button"
             disabled={busy}
-            onClick={clearResults}
+            onClick={purgeHistory}
           >
-            清除实验数据
+            清理过期历史
           </button>
         </div>
         <div className="admin-data-action">

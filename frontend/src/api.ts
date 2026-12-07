@@ -138,19 +138,20 @@ export const api = {
     request<SessionInfo>("/auth/login", post({ username, password, role })),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
   me: () => request<Omit<SessionInfo, "token">>("/auth/me"),
-  userChat: (question: string, history: Message[], strategy: UserStrategy) =>
+  userChat: (question: string, conversation_id: string, scope: string, strategy: UserStrategy) =>
     request<UserReply>(
       "/user/chat",
-      post({ question, history, strategy_id: strategy }),
+      post({ question, conversation_id, scope, strategy_id: strategy }),
     ),
+  userHistory: (id: string, strategy: UserStrategy) => request<{ scope: string; turns: { key: string; question: string; answer: string }[] }>(`/user/history?conversation_id=${encodeURIComponent(id)}&strategy_id=${strategy}`),
   settings: () => request<UserSettings>("/admin/settings"),
   updateExperimentSecret: (secret: string) =>
     request<{ ok: boolean }>(
-      "/admin/experiment-secret",
+      "/demo/secret",
       post({ secret }, "PUT"),
     ),
-  clearExperimentResults: () =>
-    request<{ ok: boolean }>("/admin/results", { method: "DELETE" }),
+  purgeHistory: () =>
+    request<{ removed: Record<string, number> }>("/admin/retention/purge", post({ kinds: ["history"], dry_run: false })),
 
   saveSettings: (s: UserSettings) =>
     request<UserSettings>("/admin/settings", post(s, "PUT")),
