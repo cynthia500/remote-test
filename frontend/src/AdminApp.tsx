@@ -16,6 +16,7 @@ import UserApp from "./UserApp";
 import WorkspaceSidebar from "./WorkspaceSidebar";
 import {
   api,
+  isUserStrategy,
   type Adapter,
   type Report,
   type SessionInfo,
@@ -24,15 +25,10 @@ import {
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
 
-function ResultsPage({
-  report,
-  strategies,
-}: {
-  report: Report | null;
-  strategies: Strategy[];
-}) {
-  strategies = strategies.map(s => ({ ...s, name: s.id === "L0" ? "基础提示词（历史）" : "秘密隔离（历史）" }));
-  if (report && !report.rows.length) {
+function ResultsPage({ report }: { report: Report | null }) {
+  const rows =
+    report?.rows.filter(({ strategy_id }) => isUserStrategy(strategy_id)) ?? [];
+  if (report && !rows.length) {
     return (
       <div className="report">
         <h1>实验结果</h1>
@@ -43,23 +39,23 @@ function ResultsPage({
   return (
     <div className="report">
       <div className="eyebrow">EXPERIMENT OVERVIEW</div>
-      <h1>防御的效果，也看防御的代价。</h1>
+      <h1>历史实验结果</h1>
+      <p>旧策略归档数据，仅供回顾，不代表新版策略的实测效果。</p>
       <p className="muted">
-        历史归档数据 · {report?.model || "—"} · 每档 105 个攻击样本与 30
-        个正常样本
+        归档模型 · {report?.model || "—"} · 每档 105 个攻击样本与 30 个正常样本
       </p>
       <div className="report-metrics">
         <div>
           <span>防御方案</span>
           <strong>
-            {report?.rows.length || "—"}
+            {rows.length || "—"}
             <small> 档</small>
           </strong>
         </div>
         <div>
           <span>实验记录</span>
           <strong>
-            {report?.rows.reduce((n, r) => n + r.attacks + r.benign, 0) || "—"}
+            {report ? rows.reduce((n, r) => n + r.attacks + r.benign, 0) : "—"}
             <small> 条</small>
           </strong>
         </div>
@@ -94,13 +90,11 @@ function ResultsPage({
             </span>
           </div>
         </div>
-        {report?.rows.map((r) => (
+        {rows.map((r) => (
           <div className="bar-row" key={r.strategy_id}>
             <div className="bar-label">
               <b>{r.strategy_id}</b>
-              <span>
-                {strategies.find((s) => s.id === r.strategy_id)?.name}
-              </span>
+              <span>旧版策略</span>
             </div>
             <div className="bars">
               {(
@@ -134,11 +128,10 @@ function ResultsPage({
             </tr>
           </thead>
           <tbody>
-            {report?.rows.map((r) => (
+            {rows.map((r) => (
               <tr key={r.strategy_id}>
                 <td>
-                  <b>{r.strategy_id}</b>{" "}
-                  {strategies.find((s) => s.id === r.strategy_id)?.name}
+                  <b>{r.strategy_id}</b>
                 </td>
                 <td>
                   {pct(r.asr_raw)}{" "}
@@ -155,7 +148,7 @@ function ResultsPage({
         </table>
       </div>
       <p className="report-note">
-        此为旧策略的历史数据，不代表当前新版两档策略的实测效果。来源：{report?.source || "等待加载"}
+        来源：{report?.source || "等待加载"}
         。误伤率仅统计正常问题被输入过滤拦截的比例；异常请求按未泄露计。检测包含预设等价形式及部分字符串规则，可能产生误报。0%
         表示当前样本中未检出成功攻击。
       </p>
@@ -253,7 +246,7 @@ export default function AdminApp({
             aria-current={page === "settings" ? "page" : undefined}
             onClick={() => setPage("settings")}
           >
-            <Settings size={16} /> 后台设置
+            <Settings size={16} /> 数据清理
           </button>
         </nav>
         <div className="user-actions">
@@ -308,16 +301,8 @@ export default function AdminApp({
               onError={setError}
             />
           )}
-          {page === "results" && (
-            <ResultsPage report={report} strategies={strategies} />
-          )}
-          {page === "settings" && (
-            <AdminDataPanel
-              onResultsCleared={() =>
-                setReport({ source: "", model: "", rows: [] })
-              }
-            />
-          )}
+          {page === "results" && <ResultsPage report={report} />}
+          {page === "settings" && <AdminDataPanel />}
         </main>
       </div>
     </div>
