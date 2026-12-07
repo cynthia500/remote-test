@@ -69,9 +69,7 @@ def login(username: str, password: str, role: Role) -> Session:
     session = Session(secrets.token_urlsafe(32), account.username, account.role,
                       account.display_name, time.time() + SESSION_TTL)
     with _lock:
-        now = time.time()
-        for token in [t for t, s in _sessions.items() if s.expires < now]:
-            del _sessions[token]
+        _expire_locked(time.time())
         _sessions[session.token] = session
     return session
 
@@ -79,6 +77,36 @@ def login(username: str, password: str, role: Role) -> Session:
 def logout(token: str) -> None:
     with _lock:
         _sessions.pop(token, None)
+
+
+def _expire_locked(now: float) -> int:
+    """调用方已持有 _lock 时才用它，避免过期清理和登录互相等待。"""
+    stale = [token for token, session in _sessions.items() if session.expires <= now]
+    for token in stale:
+        del _sessions[token]
+    return len(stale)
+
+
+def expire(now: float | None = None) -> int:
+    """删除已经过期的登录令牌，返回删除数量。有效期内的令牌不会被清理。"""
+    with _lock:
+        return _expire_locked(time.time() if now is None else now)
+
+
+def expired_count(now: float | None = None) -> int:
+    with _lock:
+        now = time.time() if now is None else now
+        return sum(1 for session in _sessions.values() if session.expires <= now)
+
+
+def stats() -> dict:
+    """活跃 / 已过期令牌数量，供管理端展示可清理量。"""
+    with _lock:
+        now = time.time()
+        live = [session for session in _sessions.values() if session.expires > now]
+        return {"active": len(live), "expired": len(_sessions) - len(live),
+                "admin": sum(1 for session in live if session.role == "admin"),
+                "user": sum(1 for session in live if session.role == "user")}
 
 
 def _token(authorization: str | None) -> str:

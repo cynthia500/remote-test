@@ -88,8 +88,8 @@ export default function Login({
             <li>
               <ShieldCheck size={18} />
               <div>
-                <b>七档防御</b>
-                <span>提示词、输入过滤、输出守门、秘密隔离</span>
+                <b>双档对照</b>
+                <span>明文演示与公开课题隔离守密</span>
               </div>
             </li>
             <li>

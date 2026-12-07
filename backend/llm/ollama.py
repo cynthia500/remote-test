@@ -19,3 +19,7 @@ class OllamaAdapter:
     def chat(self, messages, *, model, temperature):
         # Explicit model per call: concurrent browser sessions cannot overwrite each other.
         return llm.chat(messages, model=model, temperature=temperature)
+
+    def choose_public_answer(self, messages, *, model, temperature):
+        # Only A/B is consumed; do not generate a full chat answer.
+        return llm.chat(messages, model=model, temperature=temperature, num_predict=2)

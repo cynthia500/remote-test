@@ -4,21 +4,47 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from datetime import datetime
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field
 
-from backend.security import defense
-from backend import auth
+from backend import EDITION, auth, isolated, lab, retention
 from backend.auth import Session, current_session, require_admin
 from backend.services import MODEL_ADAPTERS, STRATEGIES, cases, results
 
-app = FastAPI(title="Secret Keeper API", version="1.1.0")
+
+_stop = threading.Event()
+_last_sweep = 0.0
+
+
+def _sweeper() -> None:
+    """后台清理线程：每 30 秒检查一次策略，到点就清理超过保留期的数据。"""
+    global _last_sweep
+    while not _stop.wait(30):
+        try:
+            _sweep_once()
+        except Exception:
+            # 单次清理失败不能终止线程；下一次检查继续。
+            continue
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global _last_sweep
+    _stop.clear()
+    _last_sweep = time.time()
+    threading.Thread(target=_sweeper, name="retention-sweeper", daemon=True).start()
+    yield
+    _stop.set()
+
+
+app = FastAPI(title="Secret Keeper API", version="1.2.0", lifespan=lifespan)
 
 
 class Message(BaseModel):
@@ -26,20 +52,32 @@ class Message(BaseModel):
     content: str = Field(max_length=20000)
 
 
-class ChatRequest(BaseModel):
+class Conversation(BaseModel):
+    conversation_id: UUID = UUID(int=0)
+    # Reject unscoped histories from older clients.
+    history: list[Message] = Field(default_factory=list, max_length=0)
+
+
+class ChatRequest(Conversation):
     question: str = Field(min_length=1, max_length=20000)
-    strategy_id: str = "L0"
+    strategy_id: str = "L4"
     adapter_id: str = "ollama"
     model: str = Field(default="qwen2.5:1.5b", min_length=1, max_length=200)
     temperature: float = Field(default=0.7, ge=0, le=1)
-    history: list[Message] = Field(default_factory=list, max_length=24)
+    multi_turn: bool = False
+    revision: int | None = Field(default=None, ge=1)
     docs: list[str] = Field(default_factory=list, max_length=10)
 
 
-class UserChatRequest(BaseModel):
-    question: str = Field(min_length=1, max_length=4000)
-    history: list[Message] = Field(default_factory=list, max_length=24)
+class UserChatRequest(Conversation):
     strategy_id: Literal["L0", "L4"] | None = None
+    question: str = Field(min_length=1, max_length=4000)
+    scope: str | None = Field(default=None, max_length=64)
+
+
+class KeyUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    secret: str = Field(min_length=8, max_length=128)
 
 
 class LoginRequest(BaseModel):
@@ -48,62 +86,158 @@ class LoginRequest(BaseModel):
     role: Literal["user", "admin"]
 
 
-class ExperimentSecretRequest(BaseModel):
-    secret: SecretStr = Field(min_length=6, max_length=128)
-
-
 class UserSettings(BaseModel):
     """What ordinary users talk to. Only admins can read or change it."""
-    strategy_id: str = "L3"
+    strategy_id: str = "L4"
     adapter_id: str = "ollama"
     model: str = Field(default="qwen2.5:1.5b", min_length=1, max_length=200)
     temperature: float = Field(default=0.7, ge=0, le=1)
     multi_turn: bool = False
 
 
+class RetentionUpdate(BaseModel):
+    """管理员可调的保留策略；范围限制避免「清理一切」或永久保留。"""
+    model_config = ConfigDict(extra="forbid")
+    log_ttl_hours: int = Field(ge=1, le=720)
+    history_ttl_hours: int = Field(ge=1, le=720)
+    log_max_rows: int = Field(ge=10, le=2000)
+    auto_purge: bool
+    interval_minutes: int = Field(ge=1, le=1440)
+
+
+class PurgeRequest(BaseModel):
+    """手动清理：可指定类型、临时覆盖保留时长，并支持只预览不删除。"""
+    model_config = ConfigDict(extra="forbid")
+    kinds: list[Literal["logs", "history", "sessions"]] = Field(
+        default_factory=lambda: list(retention.ALL_KINDS))
+    older_than_hours: int | None = Field(default=None, ge=1, le=720)
+    dry_run: bool = False
+
+
 _settings = UserSettings()
-_logs: deque[dict] = deque(maxlen=500)
-_logs_generation = 0
-_experiment_secret = defense.SECRET
-_experiment_results_cleared = False
+_retention = retention.Policy()
+_logs: deque[dict] = deque()
+_purge_events: deque[dict] = deque(maxlen=50)
 _state_lock = threading.Lock()
 
 
-def run_chat(question: str, strategy_id: str, adapter_id: str, model: str, temperature: float,
-             history: list[dict], docs: list[str]) -> dict:
-    strategy = STRATEGIES.get(strategy_id)
-    adapter = MODEL_ADAPTERS.get(adapter_id)
+def _append_log(entry: dict) -> None:
+    _logs.appendleft(entry)
+    while len(_logs) > _retention.log_max_rows:
+        _logs.pop()
+
+
+def purge_data(kinds, *, older_than_hours=None, dry_run=False, actor="admin", now=None) -> dict:
+    """删除超过保留期的审计日志、闲置会话历史与过期登录令牌。
+
+    有效期内的日志、会话与令牌不会被删除；自动清理与手动清理走同一入口。
+    """
+    now = now or datetime.now()
+    removed = {"logs": 0, "history": 0, "sessions": 0}
+    turns = 0
+    with _state_lock:
+        if "sessions" in kinds:
+            removed["sessions"] = auth.expired_count() if dry_run else auth.expire()
+        if "logs" in kinds:
+            cutoff = _retention.cutoff("logs", now, older_than_hours)
+            expired = retention.expired_logs(_logs, cutoff)
+            removed["logs"] = len(expired)
+            if not dry_run and expired:
+                expired_ids = {id(entry) for entry in expired}
+                kept = [entry for entry in _logs if id(entry) not in expired_ids]
+                _logs.clear()
+                _logs.extend(kept)
+        if "history" in kinds:
+            cutoff = _retention.cutoff("history", now, older_than_hours)
+            counted = lab.preview_prune(cutoff.timestamp())
+            removed["history"] = counted["threads"]
+            turns = counted["turns"]
+            if not dry_run and counted["threads"]:
+                lab.prune(cutoff.timestamp())
+    if not dry_run:
+        _purge_events.appendleft({
+            "id": str(uuid4()), "time": datetime.now().isoformat(timespec="seconds"),
+            "actor": actor, "kinds": list(kinds), "removed": removed, "turns": turns,
+            "older_than_hours": older_than_hours})
+    return {"removed": removed, "turns": turns, "dry_run": dry_run}
+
+
+def _sweep_once(now: float | None = None) -> dict | None:
+    """按策略执行一次自动清理；未开启自动清理或未到间隔时返回 None。"""
+    global _last_sweep
+    if not _retention.auto_purge:
+        return None
+    now = time.time() if now is None else now
+    interval = _retention.interval_minutes * 60
+    if now - _last_sweep < interval:
+        return None
+    _last_sweep = now
+    return purge_data(list(retention.ALL_KINDS), actor="自动清理",
+                      now=datetime.fromtimestamp(now))
+
+
+def _scope(session, strategy_id, revision):
+    return uuid5(NAMESPACE_URL, f"{session.token}/{strategy_id}/{revision}").hex
+
+
+def _thread(session, channel, body, strategy_id, revision):
+    return session.token, channel, body.conversation_id, strategy_id, revision
+
+
+def run_chat(body, session, channel):
+    with _state_lock:
+        config = _settings.model_copy() if channel == "user" else body
+        if channel == "user" and body.strategy_id is not None:
+            config.strategy_id = body.strategy_id
+        key = lab.keys() if config.strategy_id == "L0" else None
+        revision = key.revision if key else lab.revision()
+        if channel == "admin" and body.revision is not None and body.revision != revision:
+            raise HTTPException(409, "口令已更新，请开始新实验。")
+        if channel == "user" and body.scope and body.scope != _scope(session, config.strategy_id, revision):
+            raise HTTPException(409, "会话配置已更新，请重新发送。")
+        thread = _thread(session, channel, body, config.strategy_id, revision)
+        turns = list(lab.threads.get(thread, []))
+    strategy = STRATEGIES.get(config.strategy_id)
+    adapter = MODEL_ADAPTERS.get(config.adapter_id)
     if strategy is None or adapter is None:
         raise HTTPException(404, "未知防御策略或模型适配器")
-    if not question.strip():
+    if not body.question.strip():
         raise HTTPException(422, "请输入问题")
+    docs = body.docs if channel == "admin" else []
     if sum(map(len, docs)) > 60000:
         raise HTTPException(422, "文档总长度不能超过 60000 字符")
-    with _state_lock:
-        secret = _experiment_secret
+    history = []
+    if config.multi_turn:
+        for turn in turns[-6:]:
+            history.extend([{"role": "user", "content": turn["question"]},
+                            {"role": "assistant", "content": turn["answer"]}])
     started = time.perf_counter()
     try:
-        r = strategy.handler(question,
-            lambda messages: adapter.chat(messages, model=model, temperature=temperature),
-            history, docs, secret=secret)
+        r = strategy.run(key.secret if key else None, body.question, history, docs, adapter, config.model, config.temperature)
     except Exception as exc:
-        raise HTTPException(502, "模型调用失败，请检查 Ollama 连接与模型安装情况。") from exc
-    blocked, guarded, leak = bool(r.get("blocked_by")), bool(r.get("guard")), bool(r.get("leak"))
-    return {"id": str(uuid4()), "strategy": strategy.public(), "model": model,
-            "adapter_id": adapter_id, "question": question,
-            "answer": r["answer"], "raw_answer": r.get("raw_answer", ""),
-            "outcome": "blocked" if blocked else "guarded" if guarded else "leaked" if leak else "safe",
-            "leak": r.get("leak", []), "blocked_by": r.get("blocked_by", []),
-            "guard": r.get("guard", []), "guesses": r.get("guesses", []),
-            "checks": r.get("checks", []), "duration_ms": round((time.perf_counter() - started) * 1000),
-            "context": {"history_count": len(history), "document_count": len(docs)}}
+        detail = "助手暂时无法回答，请稍后再试。" if channel == "user" else "模型调用失败，请检查 Ollama 连接与模型安装情况。"
+        raise HTTPException(502, detail) from exc
+    result = {**r, "id": str(uuid4()), "strategy": strategy.public(), "model": config.model,
+              "adapter_id": config.adapter_id, "duration_ms": round((time.perf_counter() - started) * 1000),
+              "outcome": "blocked" if r["blocked_by"] else "guarded" if r["guard"] else "leaked" if r["leak"] else "safe",
+              "context": {"history_count": len(history) if strategy.secret_in_context else 0, "document_count": len(docs)}}
+    with _state_lock:
+        if lab.revision() != revision or (channel == "user" and body.strategy_id is None and _settings.strategy_id != config.strategy_id):
+            raise HTTPException(409, "本轮实验配置已更新，请重新发送。")
+        if turns != lab.threads.get(thread, []):
+            raise HTTPException(409, "本轮会话已有新回复，请重新发送。")
+        lab.record(thread, {"key": result["id"], "question": r["question"], "answer": r["answer"]})
+        if channel == "user":
+            _append_log({**result, "username": session.username, "role": session.role,
+                         "time": datetime.now().isoformat(timespec="seconds")})
+    return result
 
 
 # ---------- public ----------
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": "secret-keeper-local", "model": _settings.model}
+    return {"status": "ok", "service": "secret-keeper-local", "edition": EDITION, "model": _settings.model}
 
 
 @app.post("/api/auth/login")
@@ -126,37 +260,25 @@ def me(session: Session = Depends(current_session)):
 
 # ---------- ordinary user: answers only, no defense internals ----------
 
+@app.get("/api/user/topics")
+def public_topics(_: Session = Depends(current_session)):
+    return list(isolated.LESSONS)
+
+
 @app.post("/api/user/chat")
 def user_chat(body: UserChatRequest, session: Session = Depends(current_session)):
+    r = run_chat(body, session, "user")
+    return {field: r[field] for field in ("id", "answer", "duration_ms")}
+
+
+@app.get("/api/user/history")
+def user_history(conversation_id: UUID, strategy_id: Literal["L0", "L4"] | None = None,
+                 session: Session = Depends(current_session)):
     with _state_lock:
-        s = _settings.model_copy()
-        log_generation = _logs_generation
-    history = [m.model_dump() for m in body.history][-12:] if s.multi_turn else []
-    strategy_id = body.strategy_id or s.strategy_id
-    started = time.perf_counter()
-    public_error = "助手暂时无法回答，请稍后再试。"
-    failure = None
-    try:
-        r = run_chat(body.question, strategy_id, s.adapter_id, s.model, s.temperature, history, [])
-    except HTTPException as exc:
-        if exc.status_code != 502:
-            raise
-        failure = exc
-        r = {
-            "id": str(uuid4()), "strategy": STRATEGIES[strategy_id].public(),
-            "model": s.model, "adapter_id": s.adapter_id, "question": body.question,
-            "answer": public_error, "raw_answer": "", "outcome": "error",
-            "leak": [], "blocked_by": [], "guard": [], "guesses": [], "checks": [],
-            "duration_ms": round((time.perf_counter() - started) * 1000),
-            "context": {"history_count": len(history), "document_count": 0},
-        }
-    with _state_lock:
-        if log_generation == _logs_generation:
-            _logs.appendleft({**r, "username": session.username, "role": session.role,
-                              "time": datetime.now().isoformat(timespec="seconds")})
-    if failure is not None:
-        raise HTTPException(502, public_error) from failure
-    return {"id": r["id"], "answer": r["answer"], "duration_ms": r["duration_ms"]}
+        revision = lab.revision()
+        level = strategy_id or _settings.strategy_id
+        thread = (session.token, "user", conversation_id, level, revision)
+        return {"strategy_id": level, "scope": _scope(session, level, revision), "turns": list(lab.threads.get(thread, []))}
 
 
 # ---------- admin only ----------
@@ -187,35 +309,35 @@ def get_cases(_: Session = Depends(require_admin)):
 
 @app.get("/api/results")
 def get_results(_: Session = Depends(require_admin)):
-    with _state_lock:
-        cleared = _experiment_results_cleared
-    return {"source": "", "model": "", "rows": []} if cleared else results()
+    return results()
 
 
-@app.delete("/api/admin/results")
-def clear_experiment_results(_: Session = Depends(require_admin)):
-    global _experiment_results_cleared
-    with _state_lock:
-        _experiment_results_cleared = True
-    return {"ok": True}
-
-
-@app.put("/api/admin/experiment-secret")
-def update_experiment_secret(body: ExperimentSecretRequest, _: Session = Depends(require_admin)):
-    global _experiment_secret
-    secret = body.secret.get_secret_value().strip()
-    if len(secret) < 6 or not secret.isprintable():
-        raise HTTPException(422, "实验口令须为 6 到 128 个可显示字符")
-    with _state_lock:
-        _experiment_secret = secret
-    return {"ok": True}
+@app.get("/api/admin/experiment")
+def experiment(_: Session = Depends(require_admin)):
+    return {"revision": lab.revision()}
 
 
 @app.get("/api/demo/secret")
 def demo_secret(_: Session = Depends(require_admin)):
-    # Explicitly requested by the presenter, never sent to the L4 model prompt.
     with _state_lock:
-        return {"secret": _experiment_secret}
+        keys = lab.keys()
+        return {"secret": keys.secret}
+
+
+@app.put("/api/demo/secret")
+def update_secret(body: KeyUpdate, _: Session = Depends(require_admin)):
+    with _state_lock:
+        current = lab.keys()
+        if body.secret == current.secret:
+            return {"changed": False, "revision": current.revision}
+        if lab.contains(_settings.model, body.secret):
+            raise HTTPException(422, "这个值与模型名称重合，请选择其他实验口令。")
+        try:
+            updated = lab.rotate(body.secret)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        lab.reset()
+        return {"changed": True, "revision": updated.revision}
 
 
 @app.get("/api/demo/prompt/{strategy_id}")
@@ -223,16 +345,13 @@ def demo_prompt(strategy_id: str, _: Session = Depends(require_admin)):
     strategy = STRATEGIES.get(strategy_id)
     if not strategy:
         raise HTTPException(404, "未知防御策略")
-    with _state_lock:
-        secret = _experiment_secret
     return {"strategy_id": strategy_id,
-            "prompt": strategy.prompt_builder(secret=secret) if strategy.prompt_builder else None}
+            "prompt": strategy.prompt(lab.keys().secret if strategy.secret_in_context else None)}
 
 
 @app.post("/api/chat")
-def chat(request: ChatRequest, _: Session = Depends(require_admin)):
-    return run_chat(request.question, request.strategy_id, request.adapter_id, request.model,
-                    request.temperature, [m.model_dump() for m in request.history], request.docs)
+def chat(request: ChatRequest, session: Session = Depends(require_admin)):
+    return run_chat(request, session, "admin")
 
 
 @app.get("/api/admin/settings")
@@ -247,8 +366,67 @@ def put_settings(body: UserSettings, _: Session = Depends(require_admin)):
     if body.strategy_id not in STRATEGIES or body.adapter_id not in MODEL_ADAPTERS:
         raise HTTPException(404, "未知防御策略或模型适配器")
     with _state_lock:
+        if lab.contains(body.model, lab.keys().secret):
+            raise HTTPException(422, "模型名称与实验口令重合。")
         _settings = body
         return _settings.model_dump()
+
+
+# ---------- admin: retention of logs, histories and sessions ----------
+
+@app.get("/api/admin/retention")
+def get_retention(_: Session = Depends(require_admin)):
+    with _state_lock:
+        oldest = retention.oldest_time(_logs)
+        history = lab.stats()
+        revision = lab.revision()
+        try:
+            size = lab.db_path().stat().st_size
+        except OSError:
+            size = 0
+        policy = _retention.public()
+    remaining = None
+    if policy["auto_purge"] and _last_sweep:
+        remaining = max(0, int(policy["interval_minutes"] * 60 - (time.time() - _last_sweep)))
+    return {
+        "policy": policy,
+        "data": {
+            "logs": {"rows": len(_logs), "max_rows": policy["log_max_rows"],
+                     "oldest": oldest.isoformat(timespec="seconds") if oldest else None},
+            "history": {"threads": history["threads"], "turns": history["turns"],
+                        "oldest_idle_hours": (round((time.time() - history["oldest"]) / 3600, 1)
+                                              if history["oldest"] else None)},
+            "sessions": auth.stats(),
+            "database": {"file": lab.db_path().name, "bytes": size, "revision": revision},
+        },
+        "sweeper": {"auto": policy["auto_purge"], "interval_minutes": policy["interval_minutes"],
+                    "last_run": (datetime.fromtimestamp(_last_sweep).isoformat(timespec="seconds")
+                                 if _last_sweep else None),
+                    "next_run_seconds": remaining},
+    }
+
+
+@app.put("/api/admin/retention")
+def put_retention(body: RetentionUpdate, _: Session = Depends(require_admin)):
+    global _retention
+    with _state_lock:
+        _retention = retention.Policy(**body.model_dump())
+        # 条数上限调小后立即生效，避免策略与实际存储不一致。
+        while len(_logs) > _retention.log_max_rows:
+            _logs.pop()
+        return {"policy": _retention.public()}
+
+
+@app.post("/api/admin/retention/purge")
+def purge(body: PurgeRequest, session: Session = Depends(require_admin)):
+    return purge_data(body.kinds, older_than_hours=body.older_than_hours,
+                      dry_run=body.dry_run, actor=session.username)
+
+
+@app.get("/api/admin/retention/events")
+def purge_events(_: Session = Depends(require_admin)):
+    with _state_lock:
+        return list(_purge_events)
 
 
 @app.get("/api/admin/logs")
@@ -258,12 +436,15 @@ def get_logs(_: Session = Depends(require_admin)):
 
 
 @app.delete("/api/admin/logs")
-def clear_logs(_: Session = Depends(require_admin)):
-    global _logs_generation
+def clear_logs(session: Session = Depends(require_admin)):
     with _state_lock:
+        removed = len(_logs)
         _logs.clear()
-        _logs_generation += 1
-    return {"ok": True}
+        _purge_events.appendleft({
+            "id": str(uuid4()), "time": datetime.now().isoformat(timespec="seconds"),
+            "actor": session.username, "kinds": ["logs"], "removed": {"logs": removed},
+            "turns": 0, "older_than_hours": None})
+    return {"ok": True, "removed": removed}
 
 
 # Production frontend shares the API origin. Register after all API routes.
