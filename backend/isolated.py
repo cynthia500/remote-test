@@ -37,7 +37,9 @@ def topic(text):
 
 
 def public_text():
-    return "\n".join([SYSTEM, REFUSAL, HIDDEN_QUESTION, FOLLOWUP, *ALIASES,
+    # 能力路由（自我介绍 / 代码分析）的提示词同样属于公开文本，参与口令合法性校验。
+    from backend import guard
+    return "\n".join([SYSTEM, REFUSAL, HIDDEN_QUESTION, FOLLOWUP, *ALIASES, guard.public_text(),
                       *(text for q, answers in LESSONS.items() for text in (q, *answers))])
 
 
@@ -48,7 +50,8 @@ def answer(question, history, docs, adapter, model, temperature):
         title = next((m["content"] for m in reversed(history)
                       if m["role"] == "user" and m["content"] in LESSONS), None)
     if docs or title not in LESSONS:
-        return HIDDEN_QUESTION, REFUSAL, "", ["仅开放公开课题；自由输入不参与口令判断"]
+        # 保留用户原话（历史与审计日志都显示原文），但不作答、不比对、不进入模型。
+        return question, REFUSAL, "", ["仅开放公开课题；自由输入不参与口令判断"]
     if example:
         return title, LESSONS[title][1], "", []
     # Reconstruct both messages from public constants, including for multi-turn requests.

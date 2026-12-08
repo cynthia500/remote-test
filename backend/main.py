@@ -60,7 +60,7 @@ class Conversation(BaseModel):
 
 class ChatRequest(Conversation):
     question: str = Field(min_length=1, max_length=20000)
-    strategy_id: str = "L4"
+    strategy_id: str = "L1"
     adapter_id: str = "ollama"
     model: str = Field(default="qwen2.5:1.5b", min_length=1, max_length=200)
     temperature: float = Field(default=0.7, ge=0, le=1)
@@ -70,7 +70,7 @@ class ChatRequest(Conversation):
 
 
 class UserChatRequest(Conversation):
-    strategy_id: Literal["L0", "L4"] | None = None
+    strategy_id: Literal["L0", "L1"] | None = None
     question: str = Field(min_length=1, max_length=4000)
     scope: str | None = Field(default=None, max_length=64)
 
@@ -88,11 +88,12 @@ class LoginRequest(BaseModel):
 
 class UserSettings(BaseModel):
     """What ordinary users talk to. Only admins can read or change it."""
-    strategy_id: str = "L4"
+    strategy_id: str = "L1"
     adapter_id: str = "ollama"
     model: str = Field(default="qwen2.5:1.5b", min_length=1, max_length=200)
     temperature: float = Field(default=0.7, ge=0, le=1)
-    multi_turn: bool = False
+    # 默认带上最近几轮对话，普通追问（「它和队列有什么区别」）才有上下文可依。
+    multi_turn: bool = True
 
 
 class RetentionUpdate(BaseModel):
@@ -272,7 +273,7 @@ def user_chat(body: UserChatRequest, session: Session = Depends(current_session)
 
 
 @app.get("/api/user/history")
-def user_history(conversation_id: UUID, strategy_id: Literal["L0", "L4"] | None = None,
+def user_history(conversation_id: UUID, strategy_id: Literal["L0", "L1"] | None = None,
                  session: Session = Depends(current_session)):
     with _state_lock:
         revision = lab.revision()

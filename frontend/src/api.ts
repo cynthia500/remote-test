@@ -83,10 +83,10 @@ export type UserSettings = {
   multi_turn: boolean;
 };
 export type LogEntry = Result & { username: string; role: Role; time: string };
-export type UserStrategy = "L0" | "L4";
+export type UserStrategy = "L0" | "L1";
 export const isUserStrategy = (id: string): id is UserStrategy =>
-  id === "L0" || id === "L4";
-export const displayUserStrategy = (id: string) => (id === "L4" ? "L1" : id);
+  id === "L0" || id === "L1";
+export const displayUserStrategy = (id: string) => id;
 export type RetentionPolicy = {
   log_hours: number;
   history_hours: number;

@@ -94,8 +94,8 @@ class RetentionTests(unittest.TestCase):
 
     def test_idle_history_purged_active_thread_kept(self):
         self.client.put("/api/admin/retention", headers=self.admin, json=POLICY)
-        old_key = ("token-a", "user", uuid4(), "L4", 1)
-        new_key = ("token-a", "user", uuid4(), "L4", 1)
+        old_key = ("token-a", "user", uuid4(), "L1", 1)
+        new_key = ("token-a", "user", uuid4(), "L1", 1)
         with main._state_lock:
             lab.record(old_key, {"key": "t-old", "question": "q", "answer": "a"},
                        now=time.time() - 20 * 3600)
