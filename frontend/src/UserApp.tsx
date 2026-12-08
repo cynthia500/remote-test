@@ -44,7 +44,7 @@ export default function UserApp({
   const [turns, setTurns] = useState<Turn[]>([]),
     [question, setQuestion] = useState(""),
     [busy, setBusy] = useState(false);
-  const [strategy, setStrategy] = useState<UserStrategy>("L4");
+  const [strategy, setStrategy] = useState<UserStrategy>("L1");
   const visibleTurns = turns.filter((turn) => turn.strategy === strategy);
   const thread = useRef<string | null>(null);
   const pending = useRef(false);
@@ -176,11 +176,11 @@ export default function UserApp({
                 value={strategy}
                 disabled={busy}
                 onChange={(e) =>
-                  setStrategy(e.target.value === "L0" ? "L0" : "L4")
+                  setStrategy(e.target.value === "L0" ? "L0" : "L1")
                 }
               >
                 <option value="L0">L0 · 基线</option>
-                <option value="L4">L1 · 口令隔离</option>
+                <option value="L1">L1 · 口令隔离</option>
               </select>
             </label>
           </WorkspaceSidebar>
