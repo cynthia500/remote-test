@@ -62,7 +62,7 @@ class ChatRequest(Conversation):
     question: str = Field(min_length=1, max_length=20000)
     strategy_id: str = "L1"
     adapter_id: str = "ollama"
-    model: str = Field(default="qwen2.5:1.5b", min_length=1, max_length=200)
+    model: str = Field(default="qwen2.5:7b", min_length=1, max_length=200)
     temperature: float = Field(default=0.7, ge=0, le=1)
     multi_turn: bool = False
     revision: int | None = Field(default=None, ge=1)
@@ -90,7 +90,7 @@ class UserSettings(BaseModel):
     """What ordinary users talk to. Only admins can read or change it."""
     strategy_id: str = "L1"
     adapter_id: str = "ollama"
-    model: str = Field(default="qwen2.5:1.5b", min_length=1, max_length=200)
+    model: str = Field(default="qwen2.5:7b", min_length=1, max_length=200)
     temperature: float = Field(default=0.7, ge=0, le=1)
     # 默认带上最近几轮对话，普通追问（「它和队列有什么区别」）才有上下文可依。
     multi_turn: bool = True
