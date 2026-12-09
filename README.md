@@ -4,12 +4,12 @@
 
 ## 启动
 
-需要 Python 3.10+、Ollama 及 qwen2.5:1.5b 模型。仓库包含前端构建产物，无需 Node 即可运行。
+需要 Python 3.10+、Ollama 及 qwen2.5:7b 模型。仓库包含前端构建产物，无需 Node 即可运行。
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-ollama pull qwen2.5:1.5b
+ollama pull qwen2.5:7b
 .venv\Scripts\python.exe run_console.py
 ```
 
