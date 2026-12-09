@@ -190,8 +190,8 @@ def run_chat(body, session, channel):
         config = _settings.model_copy() if channel == "user" else body
         if channel == "user" and body.strategy_id is not None:
             config.strategy_id = body.strategy_id
-        # 取口令只用于两件事：L0 拼进提示词；L1 拿来做"用户是不是把口令原样发进来"的比对。
-        # 两种情况都不会把口令写进任何提示词，也不会出现在回答里。
+        # L0 将口令放入提示词用于明文教学；L1 仅用它过滤上下文和检查输出。
+        # L1 的输入意图判断不比对真实值或前缀，提示词中不插入口令。
         key = lab.keys()
         revision = key.revision if key else lab.revision()
         if channel == "admin" and body.revision is not None and body.revision != revision:

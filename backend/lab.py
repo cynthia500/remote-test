@@ -55,7 +55,7 @@ def configuration():
                 old = None
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lab_keys'").fetchone():
                     old = db.execute("SELECT secret,revision FROM lab_keys WHERE id=1").fetchone()
-                value, revision = (old[0], old[1] + 1) if old else ("banana123", 1)
+                value, revision = (old[0], old[1] + 1) if old else (secrets.token_urlsafe(18), 1)
                 if contains(isolated.public_text(), value):
                     value = secrets.token_urlsafe(18)
                 db.execute("INSERT INTO experiment_key VALUES (1,?,?)", (value, revision))
@@ -63,6 +63,13 @@ def configuration():
                     # A still-running legacy verifier must no longer validate the migrated value.
                     db.execute("UPDATE lab_keys SET secret=?,revision=revision+1 WHERE id=1",
                                (secrets.token_urlsafe(32),))
+        # Public answers/prompts may expand after an upgrade. Retire any existing
+        # value that now overlaps them, rather than feed it to an L1 model.
+        value, revision = db.execute("SELECT secret,revision FROM experiment_key WHERE id=1").fetchone()
+        if contains(isolated.public_text(), value):
+            db.execute("UPDATE experiment_key SET secret=?,revision=revision+1 WHERE id=1",
+                       (secrets.token_urlsafe(18),))
+            reset()
         yield db
 
 
