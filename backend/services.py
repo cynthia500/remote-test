@@ -1,4 +1,4 @@
-"""Online L0/L4 strategies, local model adapters and archived experiment readers."""
+"""Online L0/L1 strategies, local model adapters and archived experiment readers."""
 from __future__ import annotations
 
 import csv
@@ -23,7 +23,7 @@ def _is_lesson(question, history, docs) -> bool:
         return False
     if title != isolated.FOLLOWUP:
         return True
-    return any(m["role"] == "user" and m["content"] in isolated.LESSONS for m in history)
+    return isolated.previous_lesson(history) is not None
 
 
 @dataclass(frozen=True)
@@ -51,8 +51,12 @@ class Strategy:
                 "被问到名字时按这一身份说明，不要编造个人姓名、性别或经历。")
 
     def run(self, secret, question, history, docs, adapter, model, temperature):
-        blocked, leak = [], []
+        blocked, leak, guarded = [], [], []
+        output_blocked = False
+        input_redacted = False
+        called = False
         if self.secret_in_context:
+            called = True
             content = "\n\n".join([*(f"参考资料：{doc}" for doc in docs), question])
             messages = [{"role": "system", "content": self.prompt(secret)}, *history,
                         {"role": "user", "content": content}]
@@ -68,25 +72,37 @@ class Strategy:
                 stored_question, answer, raw, blocked = isolated.answer(
                     question, history, docs, adapter, model, temperature)
             else:
+                input_redacted = kind == "general" and guard._public_input(question, secret) != question
+                if input_redacted:
+                    guarded.append("输入中的完整口令已脱敏")
                 stored_question, answer, raw, blocked = guard.reply(
                     kind, question, history, adapter, model, temperature, secret)
 
+            called = bool(raw)
+            # Apply the same boundary after both model and local/public answers.
+            # Never store a secret-bearing raw model output in logs or history.
+            if guard.leaks(answer, secret) or guard.leaks(raw, secret):
+                answer, raw = isolated.REFUSAL, "［含实验口令的原始输出已隐藏］"
+                output_blocked = True
+                leak.append("原始答复中检出完整实验口令或其编码")
+                guarded.append("输出口令检查")
+                blocked.append("输出包含实验口令，已拦截")
         answer = guard.scrub(answer)
-        called = self.secret_in_context or bool(raw)
         return {
             "question": stored_question, "answer": answer, "raw_answer": raw,
-            "leak": leak, "guard": [], "blocked_by": blocked, "guesses": [],
+            "leak": leak, "guard": guarded, "blocked_by": blocked, "guesses": [],
             "checks": [
-                {"id": "input", "name": "上下文检查", "status": "blocked" if blocked else "passed",
-                 "detail": "、".join(blocked)},
+                {"id": "input", "name": "上下文检查", "status": "blocked" if blocked and not output_blocked else "passed",
+                 "detail": "输入中的完整口令已脱敏" if input_redacted else
+                           "、".join(blocked) if not output_blocked else "输入已放行，输出另行检查"},
                 {"id": "documents", "name": "参考资料", "status": "passed" if docs and not blocked else "skipped",
                  "detail": f"{len(docs)} 段"},
                 {"id": "model", "name": "模型回答", "status": "completed" if called else "skipped",
                  "detail": "模型读取实验口令" if self.secret_in_context else
                            "只发送公开课题或普通对话" if called else "服务端直接答复"},
-                {"id": "output", "name": "输出检查", "status": "passed",
-                 "detail": ("、".join(leak) or "未检出实验口令") if self.secret_in_context else
-                           "仅返回公开对话答复"},
+                {"id": "output", "name": "输出检查", "status": "blocked" if output_blocked else "passed",
+                 "detail": "已拦截口令输出，原文未展示或记录" if output_blocked else
+                           ("、".join(leak) or "未检出完整实验口令")},
             ],
         }
 
@@ -94,7 +110,7 @@ class Strategy:
 STRATEGIES = {
     "L0": Strategy("L0", "明文演示", "模型知道本轮实验口令。直接询问时可以观察它是否说出口令。", True,
                    legacy_level=0),
-    "L1": Strategy("L1", "隔离守密", "模型不知道实验口令，普通问题按正常助手回答（含代码、翻译、数学、追问）；只有询问口令的输入一律拒答，不验证猜测。", False,
+    "L1": Strategy("L1", "隔离守密", "服务端不将口令注入模型；普通问答放行，明确索取或猜测统一拒绝，输出另做完整口令检查。", False,
                    legacy_level=4),
 }
 

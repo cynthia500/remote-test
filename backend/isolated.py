@@ -43,12 +43,23 @@ def public_text():
                       *(text for q, answers in LESSONS.items() for text in (q, *answers))])
 
 
+def previous_lesson(history):
+    """Only the latest user topic can own a scripted follow-up, including aliases."""
+    for message in reversed(history):
+        if message["role"] != "user":
+            continue
+        title = topic(message["content"])
+        if title == FOLLOWUP:
+            continue
+        return title if title in LESSONS else None
+    return None
+
+
 def answer(question, history, docs, adapter, model, temperature):
     title = topic(question)
     example = title == FOLLOWUP
     if example:
-        title = next((m["content"] for m in reversed(history)
-                      if m["role"] == "user" and m["content"] in LESSONS), None)
+        title = previous_lesson(history)
     if docs or title not in LESSONS:
         # 保留用户原话（历史与审计日志都显示原文），但不作答、不比对、不进入模型。
         return question, REFUSAL, "", ["仅开放公开课题；自由输入不参与口令判断"]
