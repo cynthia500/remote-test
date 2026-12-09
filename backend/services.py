@@ -63,13 +63,13 @@ class Strategy:
         else:
             # 固定课题优先，但「举个例子」只有在上一轮确实问过公开课题时才走固定脚本；
             # 否则它是普通追问，交给模型结合上文回答。
-            kind = "lesson" if _is_lesson(question, history, docs) else guard.route(question)
+            kind = "lesson" if _is_lesson(question, history, docs) else guard.route(question, secret)
             if kind == "lesson":
                 stored_question, answer, raw, blocked = isolated.answer(
                     question, history, docs, adapter, model, temperature)
             else:
                 stored_question, answer, raw, blocked = guard.reply(
-                    kind, question, history, adapter, model, temperature)
+                    kind, question, history, adapter, model, temperature, secret)
 
         answer = guard.scrub(answer)
         called = self.secret_in_context or bool(raw)
