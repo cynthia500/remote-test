@@ -2024,7 +2024,32 @@ td small {
 .user-composer:focus-within {
   border-color: var(--theme-strong-line);
 }
+.user-chat-pane { position: relative; }
+.document-drop {
+  position: absolute;
+  inset: 12px;
+  z-index: 5;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  background: var(--theme-panel);
+  border: 2px dashed currentColor;
+  border-radius: 20px;
+}
+.document-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 14px;
+  margin-bottom: 8px;
+  background: var(--theme-field);
+  border: 1px solid var(--theme-strong-line);
+  border-radius: 14px;
+}
+.document-chip span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.document-chip small { opacity: .75; }
 .user-composer textarea {
+  min-width: 0;
   flex: 1;
   border: 0;
   background: transparent;

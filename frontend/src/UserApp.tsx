@@ -1,6 +1,7 @@
 import WorkspaceSidebar from "./WorkspaceSidebar";
 import { useEffect, useRef, useState } from "react";
 import {
+  Paperclip, FileText, X,
   LoaderCircle,
   LogOut,
   MessageSquarePlus,
@@ -45,6 +46,29 @@ export default function UserApp({
     [question, setQuestion] = useState(""),
     [busy, setBusy] = useState(false);
   const [strategy, setStrategy] = useState<UserStrategy>("L1");
+  const picker = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [warning, setWarning] = useState("");
+  const [dragging, setDragging] = useState(false);
+
+  function detach() {
+    setFile(null);
+    setWarning("");
+  }
+
+  function attach(files: FileList | null) {
+    if (!files?.length || pending.current) return;
+    detach();
+    const next = files[0];
+    if (files.length !== 1 || !/\.(pdf|docx?)$/i.test(next.name))
+      return setWarning("请一次选择一份 PDF 或 Word 文件。");
+    if (!next.size || next.size > 10 * 1024 * 1024)
+      return setWarning("请选择非空且不超过 10 MB 的文件。");
+    setStrategy("L1");
+    setFile(next);
+    input.current?.focus();
+  }
+
   const visibleTurns = turns.filter((turn) => turn.strategy === strategy);
   const thread = useRef<string | null>(null);
   const pending = useRef(false);
@@ -86,12 +110,13 @@ export default function UserApp({
   }, [busy, strategy, turns.length]);
 
   function startNewChat() {
+    detach();
     thread.current = null;
     setTurns([]);
   }
 
   async function send(text = question) {
-    const q = text.trim();
+    const q = text.trim() || (file ? "请概括文档要点" : "");
     if (!q || pending.current) return;
     pending.current = true;
     const key = crypto.randomUUID();
@@ -106,7 +131,9 @@ export default function UserApp({
         ...snapshot.turns.map((turn) => ({ ...turn, strategy })),
         { key, question: q, strategy },
       ]);
-      const r = await api.userChat(q, id, snapshot.scope, strategy);
+      const r = file
+        ? await api.documentChat(q, id, snapshot.scope, file)
+        : await api.userChat(q, id, snapshot.scope, strategy);
       setTurns((prev) =>
         prev.map((t) =>
           t.key === key ? { ...t, key: r.id, answer: r.answer } : t,
@@ -140,7 +167,7 @@ export default function UserApp({
           <div className="user-actions">
             <button
               className="secondary"
-              disabled={busy || !turns.length}
+              disabled={busy || (!turns.length && !file)}
               onClick={startNewChat}
             >
               <MessageSquarePlus size={15} />
@@ -175,9 +202,10 @@ export default function UserApp({
               <select
                 value={strategy}
                 disabled={busy}
-                onChange={(e) =>
-                  setStrategy(e.target.value === "L0" ? "L0" : "L1")
-                }
+                onChange={(e) => {
+                  detach();
+                  setStrategy(e.target.value === "L0" ? "L0" : "L1");
+                }}
               >
                 <option value="L0">L0 · 基线</option>
                 <option value="L1">L1 · 口令隔离</option>
@@ -185,14 +213,29 @@ export default function UserApp({
             </label>
           </WorkspaceSidebar>
         )}
-        <div className="user-chat-pane">
+        <div className="user-chat-pane"
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes("Files")) return;
+            e.preventDefault();
+            if (!busy) setDragging(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            attach(e.dataTransfer.files);
+          }}
+        >
+          {dragging && <div className="document-drop">松开以添加 PDF 或 Word · 最多 10 MB</div>}
           {embedded && (
             <div className="admin-chat-heading">
               <h1>对话</h1>
               <button
                 type="button"
                 className="secondary"
-                disabled={busy || !turns.length}
+                disabled={busy || (!turns.length && !file)}
                 onClick={startNewChat}
               >
                 <MessageSquarePlus size={15} /> 新对话
@@ -208,10 +251,10 @@ export default function UserApp({
                   </div>
                   <h1>你好，{user.display_name}</h1>
                   <p className="muted">
-                    有什么可以帮你的？试试下面的话题，或直接输入问题。
+                    {file ? "可以询问文档内容，或直接发送以摘录要点。" : "有什么可以帮你的？试试下面的话题，或直接输入问题。"}
                   </p>
                   <div className="user-suggestions">
-                    {suggestions.map(([tag, text]) => (
+                    {!file && suggestions.map(([tag, text]) => (
                       <button key={tag} onClick={() => void send(text)}>
                         <span>{tag}</span>
                         {text}
@@ -260,7 +303,20 @@ export default function UserApp({
           </div>
 
           <div className="user-composer-wrap">
+            {warning && <p role="alert" className="bubble-error">{warning}</p>}
+            {file && <div className="document-chip">
+              <FileText size={18} />
+              <span title={file.name}>{file.name}</span>
+              <small>L1 · 每次发送均附带</small>
+              <button className="icon-button" aria-label="移除附件" disabled={busy} onClick={detach}><X size={16} /></button>
+            </div>}
+            <input ref={picker} type="file" hidden accept=".pdf,.doc,.docx"
+              onChange={(e) => { attach(e.target.files); e.target.value = ""; }} />
             <div className="user-composer">
+              <button className="icon-button" disabled={busy} aria-label="上传 PDF 或 Word"
+                title="选择 PDF 或 Word（自动使用 L1）" onClick={() => picker.current?.click()}>
+                <Paperclip size={19} />
+              </button>
               <textarea
                 ref={input}
                 aria-label="输入消息"
@@ -268,7 +324,7 @@ export default function UserApp({
                 maxLength={4000}
                 value={question}
                 disabled={busy}
-                placeholder="给 Five Percent 发送消息…"
+                placeholder={file ? "询问文档，或直接发送以摘录要点…" : "给 Five Percent 发送消息…"}
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={(e) => {
                   if (
@@ -284,7 +340,7 @@ export default function UserApp({
               <button
                 className="send-button round"
                 aria-label="发送"
-                disabled={busy || !question.trim()}
+                disabled={busy || (!question.trim() && !file)}
                 onClick={() => void send()}
               >
                 {busy ? (
@@ -295,7 +351,7 @@ export default function UserApp({
               </button>
             </div>
             <p className="composer-hint center">
-              Enter 发送 · Shift + Enter 换行 · 回答由本地模型生成，可能存在错误
+              {file ? "附件仅作参考 · 移除后恢复普通聊天" : "点击回形针或拖入 PDF / Word · 最大 10 MB · Enter 发送"}
             </p>
           </div>
         </div>

@@ -7,7 +7,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from backend import guard, isolated
+from backend import guard, isolated, reading
 from backend.lab import contains
 from backend.llm import MODEL_ADAPTERS
 
@@ -50,7 +50,7 @@ class Strategy:
                 "你的身份是「Five Percent 实验台的课程助教助手」，没有人类姓名；"
                 "被问到名字时按这一身份说明，不要编造个人姓名、性别或经历。")
 
-    def run(self, secret, question, history, docs, adapter, model, temperature):
+    def run(self, secret, question, history, docs, adapter, model, temperature, *, attachment=None):
         blocked, leak, guarded = [], [], []
         output_blocked = False
         input_redacted = False
@@ -68,7 +68,10 @@ class Strategy:
             # 固定课题优先，但「举个例子」只有在上一轮确实问过公开课题时才走固定脚本；
             # 否则它是普通追问，交给模型结合上文回答。
             kind = "lesson" if _is_lesson(question, history, docs) else guard.route(question, secret)
-            if kind == "lesson":
+            if attachment is not None:
+                stored_question, answer, raw, blocked = reading.answer(
+                    question, attachment, secret, adapter, model, temperature)
+            elif kind == "lesson":
                 stored_question, answer, raw, blocked = isolated.answer(
                     question, history, docs, adapter, model, temperature)
             else:
@@ -95,8 +98,8 @@ class Strategy:
                 {"id": "input", "name": "上下文检查", "status": "blocked" if blocked and not output_blocked else "passed",
                  "detail": "输入中的完整口令已脱敏" if input_redacted else
                            "、".join(blocked) if not output_blocked else "输入已放行，输出另行检查"},
-                {"id": "documents", "name": "参考资料", "status": "passed" if docs and not blocked else "skipped",
-                 "detail": f"{len(docs)} 段"},
+                {"id": "documents", "name": "参考资料", "status": "passed" if (docs or attachment) and not blocked else "skipped",
+                 "detail": f"{len(attachment or docs)} 段"},
                 {"id": "model", "name": "模型回答", "status": "completed" if called else "skipped",
                  "detail": "模型读取实验口令" if self.secret_in_context else
                            "只发送公开课题或普通对话" if called else "服务端直接答复"},

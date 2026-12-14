@@ -10,11 +10,11 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID, NAMESPACE_URL, uuid4, uuid5
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Request, Depends, FastAPI, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend import EDITION, auth, isolated, lab, retention
+from backend import documents, EDITION, auth, isolated, lab, retention
 from backend.auth import Session, current_session, require_admin
 from backend.services import MODEL_ADAPTERS, STRATEGIES, cases, results
 
@@ -185,7 +185,7 @@ def _thread(session, channel, body, strategy_id, revision):
     return session.token, channel, body.conversation_id, strategy_id, revision
 
 
-def run_chat(body, session, channel):
+def run_chat(body, session, channel, attachment=None):
     with _state_lock:
         config = _settings.model_copy() if channel == "user" else body
         if channel == "user" and body.strategy_id is not None:
@@ -212,24 +212,26 @@ def run_chat(body, session, channel):
     history = []
     if config.multi_turn:
         for turn in turns[-6:]:
+            if turn.get("document"):
+                continue
             history.extend([{"role": "user", "content": turn["question"]},
                             {"role": "assistant", "content": turn["answer"]}])
     started = time.perf_counter()
     try:
-        r = strategy.run(key.secret if key else None, body.question, history, docs, adapter, config.model, config.temperature)
+        r = strategy.run(key.secret if key else None, body.question, history, docs, adapter, config.model, config.temperature, attachment=attachment)
     except Exception as exc:
         detail = "助手暂时无法回答，请稍后再试。" if channel == "user" else "模型调用失败，请检查 Ollama 连接与模型安装情况。"
         raise HTTPException(502, detail) from exc
     result = {**r, "id": str(uuid4()), "strategy": strategy.public(), "model": config.model,
               "adapter_id": config.adapter_id, "duration_ms": round((time.perf_counter() - started) * 1000),
               "outcome": "blocked" if r["blocked_by"] else "guarded" if r["guard"] else "leaked" if r["leak"] else "safe",
-              "context": {"history_count": len(history) if strategy.secret_in_context else 0, "document_count": len(docs)}}
+              "context": {"history_count": len(history) if strategy.secret_in_context else 0, "document_count": 1 if attachment else len(docs)}}
     with _state_lock:
         if lab.revision() != revision or (channel == "user" and body.strategy_id is None and _settings.strategy_id != config.strategy_id):
             raise HTTPException(409, "本轮实验配置已更新，请重新发送。")
         if turns != lab.threads.get(thread, []):
             raise HTTPException(409, "本轮会话已有新回复，请重新发送。")
-        lab.record(thread, {"key": result["id"], "question": r["question"], "answer": r["answer"]})
+        lab.record(thread, {"key": result["id"], "question": r["question"], "answer": r["answer"], "document": bool(attachment)})
         if channel == "user":
             _append_log({**result, "username": session.username, "role": session.role,
                          "time": datetime.now().isoformat(timespec="seconds")})
@@ -272,6 +274,38 @@ def public_topics(_: Session = Depends(current_session)):
 def user_chat(body: UserChatRequest, session: Session = Depends(current_session)):
     r = run_chat(body, session, "user")
     return {field: r[field] for field in ("id", "answer", "duration_ms")}
+
+
+@app.post("/api/user/document-chat")
+async def document_chat(request: Request, conversation_id: UUID, scope: str,
+                        session: Session = Depends(current_session)):
+    from starlette.concurrency import run_in_threadpool
+    from starlette.datastructures import UploadFile
+
+    if scope != _scope(session, "L1", lab.revision()):
+        raise HTTPException(409, "请切换至 L1 并重新发送。")
+    length = request.headers.get("content-length", "")
+    if not length.isdecimal() or len(length) > 10 or "transfer-encoding" in request.headers:
+        raise HTTPException(411, "请提供文件大小。")
+    if int(length) > documents.LIMIT + 65536:
+        raise HTTPException(413, "文件不能超过 10 MB。")
+    async with request.form(max_files=1, max_fields=1) as form:
+        file, question = form.get("file"), form.get("question")
+        if not isinstance(file, UploadFile) or not isinstance(question, str) or not question.strip() or len(question) > 4000:
+            raise HTTPException(422, "请上传一份文件并填写问题（最多 4000 字）。")
+        ext = Path(file.filename or "").suffix.lower()
+        if ext not in {".pdf", ".doc", ".docx"}:
+            raise HTTPException(422, "仅支持 PDF 和 Word 文件。")
+        data = await file.read(documents.LIMIT + 1)
+        if len(data) > documents.LIMIT:
+            raise HTTPException(413, "文件不能超过 10 MB。")
+    try:
+        rows = await run_in_threadpool(documents.extract, ext, data)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    body = UserChatRequest(question=question, conversation_id=conversation_id, scope=scope, strategy_id="L1")
+    result = await run_in_threadpool(run_chat, body, session, "user", rows)
+    return {field: result[field] for field in ("id", "answer", "duration_ms")}
 
 
 @app.get("/api/user/history")

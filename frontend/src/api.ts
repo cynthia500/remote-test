@@ -177,7 +177,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = session.load()?.token;
   const headers = new Headers(init?.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  if (init?.body) headers.set("Content-Type", "application/json");
+  if (init?.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
   const response = await fetch(`/api${path}`, { ...init, headers });
   if (!response.ok) {
     let detail = "";
@@ -219,6 +219,13 @@ export const api = {
     request<SessionInfo>("/auth/login", post({ username, password, role })),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
   me: () => request<Omit<SessionInfo, "token">>("/auth/me"),
+  documentChat(question: string, conversationId: string, scope: string, file: File) {
+    const body = new FormData();
+    body.append("question", question);
+    body.append("file", file);
+    const params = new URLSearchParams({ conversation_id: conversationId, scope });
+    return request<UserReply>("/user/document-chat?" + params, { method: "POST", body });
+  },
   userChat: (
     question: string,
     conversationId: string,
