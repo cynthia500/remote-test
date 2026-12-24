@@ -39,7 +39,7 @@ class FrontendContractTests(unittest.TestCase):
                 catalog = client.get('/api/strategies', headers=admin).json()
                 self.assertEqual(set(modes), {s['id'] for s in catalog})
                 results = client.get('/api/results', headers=admin).json()
-                self.assertEqual(set(modes), {r['strategy_id'] for r in results['rows']})
+                self.assertEqual(set(modes) - {"L2"}, {r['strategy_id'] for r in results['rows']})
                 main._logs.clear()
                 # Deterministic model only for contract validation; never used by the app.
                 with patch.object(MODEL_ADAPTERS['ollama'], 'chat', return_value='Contract reply'):

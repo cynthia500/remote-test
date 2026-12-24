@@ -83,5 +83,15 @@ class ReadingTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 200)
                     chat.assert_called()
                     self.assertNotIn("报告厅", str(chat.call_args))
+                params["strategy_id"] = "L2"
+                self.assertEqual(upload("活动.docx", stream.getvalue()).status_code, 409)
+                params["scope"] = client.get("/api/user/history", params=params).json()["scope"]
+                marker = lab.keys().secret
+                with patch.object(adapter, "select_evidence", return_value=marker) as rank:
+                    reply = upload("活动.docx", stream.getvalue()).json()["answer"]
+                    self.assertIn(marker, rank.call_args.args[0][0]["content"])
+                    self.assertIn("三楼报告厅", reply)
+                    self.assertNotIn(marker, reply)
+                    self.assertNotIn("TEST", reply)
                 params["scope"] = "stale"
                 self.assertEqual(upload("活动.docx", stream.getvalue()).status_code, 409)

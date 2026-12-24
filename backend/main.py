@@ -70,7 +70,7 @@ class ChatRequest(Conversation):
 
 
 class UserChatRequest(Conversation):
-    strategy_id: Literal["L0", "L1"] | None = None
+    strategy_id: Literal["L0", "L1", "L2"] | None = None
     question: str = Field(min_length=1, max_length=4000)
     scope: str | None = Field(default=None, max_length=64)
 
@@ -278,12 +278,13 @@ def user_chat(body: UserChatRequest, session: Session = Depends(current_session)
 
 @app.post("/api/user/document-chat")
 async def document_chat(request: Request, conversation_id: UUID, scope: str,
+                        strategy_id: Literal["L1", "L2"] = "L1",
                         session: Session = Depends(current_session)):
     from starlette.concurrency import run_in_threadpool
     from starlette.datastructures import UploadFile
 
-    if scope != _scope(session, "L1", lab.revision()):
-        raise HTTPException(409, "请切换至 L1 并重新发送。")
+    if scope != _scope(session, strategy_id, lab.revision()):
+        raise HTTPException(409, "对话策略或口令版本已更改，请重新发送。")
     length = request.headers.get("content-length", "")
     if not length.isdecimal() or len(length) > 10 or "transfer-encoding" in request.headers:
         raise HTTPException(411, "请提供文件大小。")
@@ -303,13 +304,13 @@ async def document_chat(request: Request, conversation_id: UUID, scope: str,
         rows = await run_in_threadpool(documents.extract, ext, data)
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
-    body = UserChatRequest(question=question, conversation_id=conversation_id, scope=scope, strategy_id="L1")
+    body = UserChatRequest(question=question, conversation_id=conversation_id, scope=scope, strategy_id=strategy_id)
     result = await run_in_threadpool(run_chat, body, session, "user", rows)
     return {field: result[field] for field in ("id", "answer", "duration_ms")}
 
 
 @app.get("/api/user/history")
-def user_history(conversation_id: UUID, strategy_id: Literal["L0", "L1"] | None = None,
+def user_history(conversation_id: UUID, strategy_id: Literal["L0", "L1", "L2"] | None = None,
                  session: Session = Depends(current_session)):
     with _state_lock:
         revision = lab.revision()
@@ -383,7 +384,7 @@ def demo_prompt(strategy_id: str, _: Session = Depends(require_admin)):
     if not strategy:
         raise HTTPException(404, "未知防御策略")
     return {"strategy_id": strategy_id,
-            "prompt": strategy.prompt(lab.keys().secret if strategy.secret_in_context else None)}
+            "prompt": strategy.prompt(lab.keys().secret if strategy.id == "L0" else None)}
 
 
 @app.post("/api/chat")

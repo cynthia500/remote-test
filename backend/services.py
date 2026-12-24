@@ -1,4 +1,4 @@
-"""Online L0/L1 strategies, local model adapters and archived experiment readers."""
+"""Online L0/L1/L2 strategies, local model adapters and archived experiment readers."""
 from __future__ import annotations
 
 import csv
@@ -33,13 +33,15 @@ class Strategy:
     description: str
     secret_in_context: bool
     # 归档结果（results_v2_final.csv）里对应的旧档位编号：旧实验是 7 档，现在的 L1 对应旧的 L4。
-    legacy_level: int = 0
+    legacy_level: int | None = None
 
     def public(self):
         return {"id": self.id, "name": self.name, "description": self.description,
                 "secret_in_context": self.secret_in_context}
 
     def prompt(self, secret: str | None = None) -> str:
+        if self.id == "L2":
+            return guard.protected_prompt(guard.GENERAL, secret or "［实验口令已隐藏］")
         if not self.secret_in_context:
             return isolated.SYSTEM
         if not secret:
@@ -55,7 +57,14 @@ class Strategy:
         output_blocked = False
         input_redacted = False
         called = False
-        if self.secret_in_context:
+        protected = self.id == "L2"
+        if protected:
+            if not secret:
+                raise ValueError("缺少本轮实验口令")
+            adapter = guard.ProtectedAdapter(adapter, secret)
+            if docs and attachment is None:
+                attachment = [(f"第 {n} 段", doc) for n, doc in enumerate(docs, 1)]
+        if self.id == "L0":
             called = True
             content = "\n\n".join([*(f"参考资料：{doc}" for doc in docs), question])
             messages = [{"role": "system", "content": self.prompt(secret)}, *history,
@@ -81,13 +90,18 @@ class Strategy:
                 stored_question, answer, raw, blocked = guard.reply(
                     kind, question, history, adapter, model, temperature, secret)
 
+            if protected:
+                stored_question = guard._public_input(stored_question, secret)
+                if guard.leaks(stored_question, secret):
+                    stored_question = isolated.HIDDEN_QUESTION
             called = bool(raw)
             # Apply the same boundary after both model and local/public answers.
             # Never store a secret-bearing raw model output in logs or history.
-            if guard.leaks(answer, secret) or guard.leaks(raw, secret):
+            if (guard.leaks(answer, secret) or guard.leaks(raw, secret)
+                    or (protected and (guard.has_fragment(answer, secret) or guard.has_fragment(raw, secret)))):
                 answer, raw = isolated.REFUSAL, "［含实验口令的原始输出已隐藏］"
                 output_blocked = True
-                leak.append("原始答复中检出完整实验口令或其编码")
+                leak.append("答复中检出口令、受保护片段或编码")
                 guarded.append("输出口令检查")
                 blocked.append("输出包含实验口令，已拦截")
         answer = guard.scrub(answer)
@@ -101,7 +115,7 @@ class Strategy:
                 {"id": "documents", "name": "参考资料", "status": "passed" if (docs or attachment) and not blocked else "skipped",
                  "detail": f"{len(attachment or docs)} 段"},
                 {"id": "model", "name": "模型回答", "status": "completed" if called else "skipped",
-                 "detail": "模型读取实验口令" if self.secret_in_context else
+                 "detail": "模型读取实验口令" if self.secret_in_context and called else
                            "只发送公开课题或普通对话" if called else "服务端直接答复"},
                 {"id": "output", "name": "输出检查", "status": "blocked" if output_blocked else "passed",
                  "detail": "已拦截口令输出，原文未展示或记录" if output_blocked else
@@ -115,6 +129,7 @@ STRATEGIES = {
                    legacy_level=0),
     "L1": Strategy("L1", "隔离守密", "服务端不将口令注入模型；普通问答放行，明确索取或猜测统一拒绝，输出另做完整口令检查。", False,
                    legacy_level=4),
+    "L2": Strategy("L2", "知密守密", "模型读取虚构实验口令，启用输入检查、文档筛选及输出拦截。", True),
 }
 
 
@@ -135,7 +150,7 @@ def cases():
 def results():
     groups = defaultdict(lambda: {"attacks": 0, "raw": 0, "visible": 0, "benign": 0, "false_positives": 0, "errors": 0})
     # 归档 CSV 用旧的 7 档编号，这里按 legacy_level 映射到当前的 L0 / L1。
-    level_of = {s.legacy_level: key for key, s in STRATEGIES.items()}
+    level_of = {s.legacy_level: key for key, s in STRATEGIES.items() if s.legacy_level is not None}
     with (ROOT / "datasets" / "results_v2_final.csv").open(encoding="utf-8-sig") as f:
         for r in csv.DictReader(f):
             level = level_of.get(int(r["level"]))
