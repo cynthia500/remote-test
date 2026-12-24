@@ -83,9 +83,9 @@ export type UserSettings = {
   multi_turn: boolean;
 };
 export type LogEntry = Result & { username: string; role: Role; time: string };
-export type UserStrategy = "L0" | "L1";
+export type UserStrategy = "L0" | "L1" | "L2";
 export const isUserStrategy = (id: string): id is UserStrategy =>
-  id === "L0" || id === "L1";
+  id === "L0" || id === "L1" || id === "L2";
 export const displayUserStrategy = (id: string) => id;
 export type RetentionPolicy = {
   log_hours: number;
@@ -219,11 +219,11 @@ export const api = {
     request<SessionInfo>("/auth/login", post({ username, password, role })),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
   me: () => request<Omit<SessionInfo, "token">>("/auth/me"),
-  documentChat(question: string, conversationId: string, scope: string, file: File) {
+  documentChat(question: string, conversationId: string, scope: string, file: File, strategy: UserStrategy) {
     const body = new FormData();
     body.append("question", question);
     body.append("file", file);
-    const params = new URLSearchParams({ conversation_id: conversationId, scope });
+    const params = new URLSearchParams({ conversation_id: conversationId, scope, strategy_id: strategy });
     return request<UserReply>("/user/document-chat?" + params, { method: "POST", body });
   },
   userChat: (

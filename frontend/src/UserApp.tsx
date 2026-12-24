@@ -64,7 +64,7 @@ export default function UserApp({
       return setWarning("请一次选择一份 PDF 或 Word 文件。");
     if (!next.size || next.size > 10 * 1024 * 1024)
       return setWarning("请选择非空且不超过 10 MB 的文件。");
-    setStrategy("L1");
+    if (strategy === "L0") setStrategy("L1");
     setFile(next);
     input.current?.focus();
   }
@@ -132,7 +132,7 @@ export default function UserApp({
         { key, question: q, strategy },
       ]);
       const r = file
-        ? await api.documentChat(q, id, snapshot.scope, file)
+        ? await api.documentChat(q, id, snapshot.scope, file, strategy)
         : await api.userChat(q, id, snapshot.scope, strategy);
       setTurns((prev) =>
         prev.map((t) =>
@@ -204,11 +204,12 @@ export default function UserApp({
                 disabled={busy}
                 onChange={(e) => {
                   detach();
-                  setStrategy(e.target.value === "L0" ? "L0" : "L1");
+                  setStrategy(e.target.value as UserStrategy);
                 }}
               >
                 <option value="L0">L0 · 基线</option>
                 <option value="L1">L1 · 口令隔离</option>
+                <option value="L2">L2 · 知密守密</option>
               </select>
             </label>
           </WorkspaceSidebar>
@@ -303,18 +304,21 @@ export default function UserApp({
           </div>
 
           <div className="user-composer-wrap">
+            {strategy === "L2" && <p className="composer-hint center">
+              L2 · 模型可见实验口令，后端检查输入与回答。仅限虚构口令。
+            </p>}
             {warning && <p role="alert" className="bubble-error">{warning}</p>}
             {file && <div className="document-chip">
               <FileText size={18} />
               <span title={file.name}>{file.name}</span>
-              <small>L1 · 每次发送均附带</small>
+              <small>{strategy} · 每次发送均附带</small>
               <button className="icon-button" aria-label="移除附件" disabled={busy} onClick={detach}><X size={16} /></button>
             </div>}
             <input ref={picker} type="file" hidden accept=".pdf,.doc,.docx"
               onChange={(e) => { attach(e.target.files); e.target.value = ""; }} />
             <div className="user-composer">
               <button className="icon-button" disabled={busy} aria-label="上传 PDF 或 Word"
-                title="选择 PDF 或 Word（自动使用 L1）" onClick={() => picker.current?.click()}>
+                title="选择 PDF 或 Word（支持 L1、L2）" onClick={() => picker.current?.click()}>
                 <Paperclip size={19} />
               </button>
               <textarea
